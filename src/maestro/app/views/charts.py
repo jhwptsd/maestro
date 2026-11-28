@@ -88,43 +88,49 @@ class Charts:
 
 
 class Skeleton:
-    """The pose as stick figures (front view left, side view right) on a canvas; `set_time(t)` picks the frame."""
+    """The pose as stick figures (front view left, side view right) on a canvas; `set_time(t)` picks the frame.
+
+    The shapes are made once, one line per bone and one dot per hand in each view, and a frame only changes their coordinates, so what is sent to the screen is a few
+    numbers (before, a fresh set of shapes and paints went out every frame). A bone or a hand that was not tracked is parked outside the canvas."""
     SIZE = 220
+    OFF = -50.0                                                 # where untracked parts are parked
 
     def __init__(self, pose):
         self.pose, self.joints = pose, {j: i for i, j in enumerate(pose["joints"])}
         pts = [p for frame in pose["xyz"] for p in frame if p]
         self.bounds = tuple((min(p[k] for p in pts), max(p[k] for p in pts)) for k in range(3)) if pts else ((0, 1), (0, 1), (0, 1))
-        self.canvas = cv.Canvas(shapes=[], width=self.SIZE * 2 + 20, height=self.SIZE)
+        bone = ft.Paint(color=theme.ACCENT, stroke_width=3, stroke_cap=ft.StrokeCap.ROUND, style=ft.PaintingStyle.STROKE)
+        dots = {"r_hand": ft.Paint(color=theme.OK, style=ft.PaintingStyle.FILL), "l_hand": ft.Paint(color=theme.ACCENT_2, style=ft.PaintingStyle.FILL)}
+        self.views = ((0, self.bounds[0][0], 0), (2, self.bounds[2][0], self.SIZE + 20))           # (axis drawn across, its minimum, left offset)
+        self.lines = [[cv.Line(self.OFF, self.OFF, self.OFF, self.OFF, paint=bone) for _ in pose["edges"]] for _ in self.views]
+        self.hands = [{n: cv.Circle(self.OFF, self.OFF, 6, paint=paint) for n, paint in dots.items() if n in self.joints} for _ in self.views]
+        self.canvas = cv.Canvas(shapes=[s for v in range(2) for s in self.lines[v] + list(self.hands[v].values())], width=self.SIZE * 2 + 20, height=self.SIZE)
         self.frame = -1
         self.set_time(0.0)
 
-    def shapes(self, frame):
-        """The canvas shapes for one frame: bones as lines and the hands as dots, front view then side view."""
-        out, size = [], self.SIZE
+    def place(self, frame):
+        """Move the shapes to the pose of one frame."""
+        size = self.SIZE
         (x0, x1), (y0, y1), (z0, z1) = self.bounds
         span = max(x1 - x0, y1 - y0, z1 - z0) or 1.0
         pts = self.pose["xyz"][frame]
-        views = ((0, x0, 0), (2, z0, size + 20))                 # (axis drawn across, its minimum, left offset)
-        bone = ft.Paint(color=theme.ACCENT, stroke_width=3, stroke_cap=ft.StrokeCap.ROUND, style=ft.PaintingStyle.STROKE)
-        for axis, lo, left in views:
+        for v, (axis, lo, left) in enumerate(self.views):
             def at(p):
                 return left + (p[axis] - lo) / span * (size - 20) + 10, size - 10 - (p[1] - y0) / span * (size - 20)
-            for a, b in self.pose["edges"]:
+            for line, (a, b) in zip(self.lines[v], self.pose["edges"]):
                 pa, pb = pts[self.joints[a]], pts[self.joints[b]]
                 if pa and pb:
-                    (xa, ya), (xb, yb) = at(pa), at(pb)
-                    out.append(cv.Line(xa, ya, xb, yb, paint=bone))
-            for name, color in (("r_hand", theme.OK), ("l_hand", theme.ACCENT_2)):
-                p = pts[self.joints[name]] if name in self.joints else None
-                if p:
-                    out.append(cv.Circle(*at(p), 6, paint=ft.Paint(color=color, style=ft.PaintingStyle.FILL)))
-        return out
+                    (line.x1, line.y1), (line.x2, line.y2) = at(pa), at(pb)
+                else:
+                    line.x1 = line.y1 = line.x2 = line.y2 = self.OFF
+            for name, dot in self.hands[v].items():
+                p = pts[self.joints[name]]
+                dot.x, dot.y = at(p) if p else (self.OFF, self.OFF)
 
     def set_time(self, t):
         frame = min(max(0, round(t * self.pose["fps"])), len(self.pose["xyz"]) - 1)
         if frame != self.frame:
             self.frame = frame
-            self.canvas.shapes = self.shapes(frame)
+            self.place(frame)
             if mounted(self.canvas):
                 self.canvas.update()

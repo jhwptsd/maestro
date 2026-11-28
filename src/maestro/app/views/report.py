@@ -9,14 +9,16 @@ import flet as ft
 import flet_video as fv
 
 from maestro.app import theme, widgets as w
+from maestro.app import preferences
 from maestro.app.controller import TAKE_MESSAGE
 from maestro.app.views.charts import Charts, Skeleton
 from maestro.app.views.sync import PlaybackClock, seconds_of
 
 MODULES = ("intonation", "rhythm", "expression", "tone", "bowing", "posture")
 EVENTS_SHOWN = 25
-FRAME_SECONDS = 0.04            # the charts and the skeleton are redrawn 25 times a second
-POLL_SECONDS = 1.0              # a slow ask-the-player safety net for platforms that send few position events
+FRAME_SECONDS = 0.05            # the charts and the skeleton are redrawn 20 times a second
+POSITION_EVERY = 0.25           # the player is asked for its position this often (and its position events count too)
+PLAYING_EVERY = 0.5             # ... and whether it is playing
 
 
 def number(v):
@@ -135,31 +137,37 @@ class Report:
 
     # ---- behaviour ----------------------------------------------------------------------------------------------------
     def on_position(self, event):
-        """The player's position event: only sets the clock's anchor (cheap); the drawing is done by `sync` at its own pace."""
+        """The player's position event: one more sample for the clock (cheap); the drawing is done by `sync` at its own pace."""
         seconds = seconds_of(getattr(event, "data", None))
         if seconds is not None:
-            self.clock.report(seconds)
+            self.clock.sample(seconds)
 
     async def seek(self, seconds):
         self.clock.seek(seconds)
         await self.video.seek(ft.Duration(milliseconds=int(seconds * 1000)))
         await self.video.play()
 
-    async def sync(self):
-        """Draw the charts' playheads and the skeleton at the clock's time, 25 times a second, until the screen is left. The clock is fed by the player's events;
-        once a second the player is also asked directly, in case a platform sends few events."""
-        last, polled = -1.0, 0.0
+    async def watch(self):
+        """Ask the player where it is and whether it is playing, and tell the clock. A position is true for the moment halfway between asking and hearing back."""
+        polled_playing = 0.0
         while self.alive:
-            now = self.clock.now()
-            if now - polled >= POLL_SECONDS:
-                polled = now
-                try:
-                    seconds = seconds_of(await self.video.get_current_position())
-                    if seconds is not None:
-                        self.clock.report(seconds)
-                except Exception:                                # the player is not ready yet (or has gone): the events will do
-                    pass
-            t = self.clock.time()
+            try:
+                asked = self.clock.now()
+                seconds = seconds_of(await self.video.get_current_position())
+                if seconds is not None:
+                    self.clock.sample(seconds, (asked + self.clock.now()) / 2)
+                if asked - polled_playing >= PLAYING_EVERY:
+                    polled_playing = asked
+                    self.clock.set_playing(bool(await self.video.is_playing()))
+            except Exception:                                    # the player is not ready yet (or has gone): try again
+                pass
+            await asyncio.sleep(POSITION_EVERY)
+
+    async def sync(self):
+        """Draw the charts' playheads and the skeleton at the clock's time, 20 times a second, until the screen is left (`watch` keeps the clock right)."""
+        last, nudge = -1.0, preferences.sync_nudge()
+        while self.alive:
+            t = max(0.0, self.clock.time() + nudge)                  # (a nudge sets the drawing a little ahead of, or behind, the picture: Settings)
             if abs(t - last) > 0.02:
                 last = t
                 self.charts.set_time(t)

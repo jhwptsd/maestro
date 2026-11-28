@@ -67,6 +67,7 @@ class App:
         self.show(view.control)                                  # (this ends the previous report's sync loop, so the new view is set after)
         self.report_view = view
         self.run(view.write_feedback)
+        self.run(view.watch)
         self.run(view.sync)
 
     # ---- what the screens ask for -------------------------------------------------------------------------------------

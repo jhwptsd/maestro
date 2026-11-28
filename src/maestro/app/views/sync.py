@@ -1,13 +1,15 @@
-# Keeping the charts and the skeleton in time with the video (new file).
+# Keeping the charts and the skeleton in time with the video (rewritten).
 #
-# Asking the player "where are you?" over the Flet connection takes tens of milliseconds, and moving several charts for every answer is heavier still, so the
-# first version lagged and ran behind the picture. Now the player's own position events (and a slow poll as a safety net, for platforms that send few) only
-# set an ANCHOR, and `PlaybackClock.time()` extrapolates from it with the local clock while the video is playing, so the screen can be redrawn as often as it
-# likes without asking the player anything. A position that stops changing means the video is paused (the clock then holds still); a seek re-anchors at once.
+# What the screen needs is the video's position NOW. The player can only say where it was when it answered, and answers take time to travel, so the clock does
+# three things: (1) every answer is treated as true for the moment it was taken, which is halfway between asking and hearing back (`sample(position, at)`), (2) while the
+# video is playing the clock runs on by itself with the local clock, so the screen can be redrawn as often as it likes without asking anything, and (3) a
+# new answer only NUDGES the running clock (by `GAIN` of the difference), so a slightly early or late answer never makes the pose jump back and forth; a big difference
+# is a seek and is followed at once. Whether the video is playing is asked of the player directly (`set_playing`), never guessed from how often it speaks: the first
+# version froze whenever the player sent few position events, and the second ran ahead of them and snapped back.
 import time
 
-STALL = 0.45                      # seconds without a changed position: the video is paused
-JITTER = 0.08                     # a reported position this close to the prediction is the player's rounding, not a correction
+SNAP = 0.35                       # a difference this large (seconds) is a seek: follow it at once
+GAIN = 0.35                       # otherwise a new position moves the running clock this share of the way
 
 
 def seconds_of(value):
@@ -24,28 +26,27 @@ def seconds_of(value):
 class PlaybackClock:
     def __init__(self, now=time.monotonic):
         self.now = now
-        self.anchor, self.wall, self.changed, self.last = 0.0, now(), None, None
+        self.anchor, self.wall, self.is_playing = 0.0, now(), False
 
-    def report(self, seconds):
-        """The player says it is at `seconds`."""
-        now = self.now()
-        if self.last is None or seconds != self.last:
-            self.changed = now
-        predicted = self.time()
-        if self.playing() and abs(predicted - seconds) < JITTER:
-            pass                                                  # on course: keep the smooth prediction
-        else:
-            self.anchor, self.wall = seconds, now
-        self.last = seconds
+    def sample(self, seconds, at=None):
+        """The player's position was `seconds` at the wall-clock moment `at` (default: now)."""
+        at = self.now() if at is None else at
+        if self.is_playing:
+            predicted = self.anchor + (at - self.wall)
+            error = seconds - predicted
+            seconds = seconds if abs(error) > SNAP else predicted + GAIN * error
+        self.anchor, self.wall = seconds, at
+
+    def set_playing(self, playing):
+        """The player says whether it is playing. Entering a pause holds the clock where it is; leaving it starts the clock from there."""
+        if playing != self.is_playing:
+            self.anchor, self.wall = self.time(), self.now()
+            self.is_playing = playing
 
     def seek(self, seconds):
-        """The app moved the video: follow at once (and expect it to play, until the player says otherwise)."""
-        now = self.now()
-        self.anchor, self.wall, self.changed, self.last = seconds, now, now, seconds
-
-    def playing(self):
-        return self.changed is not None and self.now() - self.changed <= STALL
+        """The app moved the video: follow at once (it is about to play)."""
+        self.anchor, self.wall, self.is_playing = seconds, self.now(), True
 
     def time(self):
         """Where the video is now, in seconds."""
-        return self.anchor + (self.now() - self.wall if self.playing() else 0.0)
+        return self.anchor + (self.now() - self.wall if self.is_playing else 0.0)

@@ -258,12 +258,16 @@ class ViewTests(WithApp):
         perf = analyze(d / "v.mp4", d / "m.musicxml", d / "out", pose_file=d / "pose.json", pitch_backend="yin")
         data = player_data(perf, str(perf.video), "video")
         skeleton = charts.Skeleton(data["pose"])
-        first = list(skeleton.canvas.shapes)
-        self.assertTrue(first)
+        shapes = list(skeleton.canvas.shapes)
+        self.assertTrue(shapes)
+        first = [getattr(s, "x1", getattr(s, "x", None)) for s in shapes]
         skeleton.set_time(8.0)
         self.assertEqual(skeleton.frame, round(8.0 * data["pose"]["fps"]))
-        self.assertNotEqual([getattr(s, "x1", None) for s in skeleton.canvas.shapes], [getattr(s, "x1", None) for s in first])
-        self.assertTrue(all(0 <= getattr(s, "x1", 0) <= skeleton.SIZE * 2 + 20 for s in skeleton.canvas.shapes))        # inside the canvas
+        self.assertTrue(all(a is b for a, b in zip(shapes, skeleton.canvas.shapes)) and len(shapes) == len(skeleton.canvas.shapes))      # the same shapes, moved: not new ones
+        self.assertNotEqual([getattr(s, "x1", getattr(s, "x", None)) for s in skeleton.canvas.shapes], first)
+        drawn = [s for s in skeleton.canvas.shapes if getattr(s, "x1", getattr(s, "x", None)) != skeleton.OFF]
+        self.assertTrue(drawn)
+        self.assertTrue(all(0 <= getattr(s, "x1", getattr(s, "x", 0)) <= skeleton.SIZE * 2 + 20 for s in drawn))        # inside the canvas
         all_charts = charts.Charts(data["traces"])
         self.assertEqual(len(all_charts.controls), 4)                                            # + the bow
         all_charts.set_time(5.0)
@@ -625,42 +629,60 @@ class InTimeWithTheVideo(unittest.TestCase):
     def advance(self, seconds):
         self.now.t += seconds
 
-    def test_between_events_the_clock_runs_with_the_video_and_stops_when_it_pauses(self):
-        self.clock.report(5.0)
-        self.advance(0.1)
-        self.clock.report(5.1)
-        self.advance(0.1)
-        self.assertAlmostEqual(self.clock.time(), 5.2, places=3)                           # extrapolated: no event, no lag
+    def test_while_playing_the_clock_runs_on_by_itself_and_a_pause_holds_it(self):
+        self.clock.sample(5.0)
+        self.assertEqual(self.clock.time(), 5.0)                                            # not playing yet: it holds
+        self.clock.set_playing(True)
         self.advance(0.2)
-        self.assertAlmostEqual(self.clock.time(), 5.4, places=3)
-        self.advance(1.0)                                                                   # no change for a second: paused
-        self.assertFalse(self.clock.playing())
+        self.assertAlmostEqual(self.clock.time(), 5.2, places=3)                           # runs without being asked anything
+        self.advance(3.0)                                                                   # however long the player is silent
+        self.assertAlmostEqual(self.clock.time(), 8.2, places=3)                           # (it does not freeze: the first version did)
+        self.clock.set_playing(False)
         held = self.clock.time()
         self.advance(5.0)
-        self.assertEqual(self.clock.time(), held)                                           # holds still
-        self.clock.report(5.1)                                                               # (the last reported position)
-        self.assertAlmostEqual(self.clock.time(), 5.1, places=3)
-
-    def test_rounding_in_the_events_does_not_make_it_jitter_but_a_real_jump_is_followed(self):
-        self.clock.report(10.0)
-        for k in range(1, 20):
-            self.advance(0.05)
-            self.clock.report(10.0 + 0.05 * k + (0.03 if k % 2 else -0.03))                 # an uneven player
-            self.assertLess(abs(self.clock.time() - (10.0 + 0.05 * k)), 0.011)             # the smooth prediction, not the noise
-        self.advance(0.05)
-        self.clock.report(30.0)                                                              # the user dragged the slider
-        self.assertAlmostEqual(self.clock.time(), 30.0, places=3)
-
-    def test_a_seek_is_followed_at_once_and_the_video_that_does_not_play_freezes(self):
-        self.clock.seek(42.0)
-        self.assertEqual(self.clock.time(), 42.0)
-        self.advance(0.2)
-        self.assertAlmostEqual(self.clock.time(), 42.2, places=3)                           # it is expected to play
-        self.advance(1.0)
-        self.assertAlmostEqual(self.clock.time(), 42.0 + 0.2 + 0.0, delta=0.5)
-        held = self.clock.time()
-        self.advance(3.0)
         self.assertEqual(self.clock.time(), held)
+        self.clock.sample(20.0)                                                              # a position while paused (the user dragged the slider) is taken as it is
+        self.assertEqual(self.clock.time(), 20.0)
+        self.clock.set_playing(True)
+        self.advance(0.5)
+        self.assertAlmostEqual(self.clock.time(), 20.5, places=3)
+
+    def test_a_late_or_early_answer_nudges_the_clock_and_never_makes_it_jump(self):
+        self.clock.sample(10.0)
+        self.clock.set_playing(True)
+        worst = 0.0
+        for k in range(1, 40):
+            self.advance(0.25)
+            self.clock.sample(10.0 + 0.25 * k + (0.06 if k % 2 else -0.06))                  # an uneven player: +-60 ms
+            worst = max(worst, abs(self.clock.time() - (10.0 + 0.25 * k)))
+        self.assertLess(worst, 0.04)                                                         # the screen sees a smooth clock, not the noise
+        truth = 10.0 + 0.25 * 39                                                              # where the player really is, as the loop ends
+        steps = []
+        for _ in range(12):                                                                   # now the clock is 200 ms off and the player keeps saying so
+            self.advance(0.25)
+            truth += 0.25
+            before = abs(self.clock.time() - truth)
+            self.clock.sample(truth + 0.0)
+            steps.append((before, abs(self.clock.time() - truth)))
+        self.assertTrue(all(after <= before for before, after in steps))                      # every answer brings it closer
+        self.assertLess(steps[-1][1], 0.02)                                                    # and it ends on the player's own time
+
+    def test_a_big_difference_is_a_seek_and_is_followed_at_once(self):
+        self.clock.sample(10.0)
+        self.clock.set_playing(True)
+        self.advance(0.25)
+        self.clock.sample(30.0)                                                              # the user dragged the slider
+        self.assertAlmostEqual(self.clock.time(), 30.0, places=3)
+        self.clock.seek(42.0)                                                                # the app moved the video and plays it
+        self.advance(0.2)
+        self.assertAlmostEqual(self.clock.time(), 42.2, places=3)
+
+    def test_an_answer_is_true_for_the_moment_it_was_taken_not_the_moment_it_arrived(self):
+        self.clock.set_playing(True)
+        asked = self.now.t
+        self.advance(0.3)                                                                    # the answer took 300 ms to come back
+        self.clock.sample(7.0, (asked + self.now.t) / 2)                                    # ... so it describes the moment halfway
+        self.assertAlmostEqual(self.clock.time(), 7.15, delta=0.06)                         # and now the video is 150 ms further on
 
     def test_positions_arrive_as_durations_numbers_or_nonsense(self):
         from maestro.app.views.sync import seconds_of
@@ -684,6 +706,78 @@ class InTimeWithTheVideo(unittest.TestCase):
         self.assertAlmostEqual(head.left, 540.0)                                              # clamped to the end
         self.assertEqual([(len(s.points), s.points[0].x) for s in chart.data_series], before)    # the series were not touched
 
+    def test_the_report_asks_the_player_and_corrects_for_the_time_the_answer_took(self):
+        controller = Controller(Path(tempfile.mkdtemp()))
+        take, score = files(Path(tempfile.mkdtemp()))
+        controller.set_video(take)
+        controller.set_score(score)
+        with mock.patch.dict("os.environ", {"MAESTRO_CONFIG": tempfile.mkdtemp()}):
+            data = controller.analyze(lambda info: None)
+        view = report_view.Report(SimpleNamespace(controller=controller, run=lambda *a, **k: None, home=lambda: None), data)
+        state = {"start": None, "playing": True}
+
+        async def position():
+            import time
+            if state["start"] is None:
+                state["start"] = time.monotonic()
+            await asyncio.sleep(0.05)                                                        # the answer takes a while
+            return ft.Duration(milliseconds=int(1000 * (3.0 + time.monotonic() - state["start"] - (0.025 if state["playing"] else 0))))
+
+        async def playing():
+            return state["playing"]
+        view.video.get_current_position, view.video.is_playing = position, playing
+
+        async def run():
+            task = asyncio.create_task(view.watch())
+            await asyncio.sleep(1.0)
+            running = (view.clock.is_playing, view.clock.time())
+            state["playing"] = False
+            await asyncio.sleep(1.2)
+            view.alive = False
+            await task
+            return running, view.clock.is_playing
+        (was_playing, at), now_playing = asyncio.run(run())
+        self.assertTrue(was_playing)
+        self.assertTrue(3.8 < at < 4.4, at)                                                  # about 3 s + the second that went by
+        self.assertFalse(now_playing)                                                        # it noticed the pause
+
+    def test_the_sync_nudge_is_saved_limited_and_shown_in_settings(self):
+        from maestro.app import preferences
+        from maestro.app.views import settings as settings_view
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict("os.environ", {"MAESTRO_CONFIG": tmp}):
+            self.assertEqual(preferences.sync_nudge(), 0.0)
+            preferences.set(preferences.SYNC_NUDGE_MS, 125)
+            self.assertEqual(preferences.sync_nudge(), 0.125)
+            preferences.set(preferences.SYNC_NUDGE_MS, 9999)
+            self.assertEqual(preferences.sync_nudge(), 0.4)                                   # kept within +-400 ms
+            preferences.set("other", 1)
+            self.assertEqual(preferences.get(preferences.SYNC_NUDGE_MS), 9999)                # other settings are kept
+            (Path(tmp) / "app.json").write_text("{broken")
+            self.assertEqual(preferences.sync_nudge(), 0.0)                                   # a damaged file means the default
+            text = w.texts(settings_view.sync_card())
+        self.assertIn("Charts and skeleton in time with the video", text)
+        self.assertIn("+0 ms", text)
+
+    def test_the_drawing_is_placed_by_the_nudge(self):
+        from maestro.app import preferences
+        controller = Controller(Path(tempfile.mkdtemp()))
+        take, score = files(Path(tempfile.mkdtemp()))
+        controller.set_video(take)
+        controller.set_score(score)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict("os.environ", {"MAESTRO_CONFIG": tmp}):
+            data = controller.analyze(lambda info: None)
+            preferences.set(preferences.SYNC_NUDGE_MS, 200)
+            view = report_view.Report(SimpleNamespace(controller=controller, run=lambda *a, **k: None, home=lambda: None), data)
+            view.clock.sample(5.0)
+
+            async def run():
+                task = asyncio.create_task(view.sync())
+                await asyncio.sleep(0.2)
+                view.alive = False
+                await task
+            asyncio.run(run())
+        self.assertAlmostEqual(view.charts.time, 5.2, places=2)                               # 200 ms ahead of the clock
+
     def test_the_report_feeds_the_clock_from_the_players_events(self):
         take, score = files(Path(tempfile.mkdtemp()))
         controller = Controller(Path(tempfile.mkdtemp()))
@@ -694,9 +788,9 @@ class InTimeWithTheVideo(unittest.TestCase):
         view = report_view.Report(SimpleNamespace(controller=controller, run=lambda *a, **k: None, home=lambda: None), data)
         self.assertIs(view.video.on_position_change.__self__, view)
         view.on_position(SimpleNamespace(data=ft.Duration(milliseconds=4000)))
-        self.assertAlmostEqual(view.clock.time(), 4.0, places=1)
+        self.assertAlmostEqual(view.clock.anchor, 4.0, places=1)
         view.on_position(SimpleNamespace(data=None))                                          # nonsense is ignored
-        self.assertAlmostEqual(view.clock.time(), 4.0, places=1)
+        self.assertAlmostEqual(view.clock.anchor, 4.0, places=1)
 
 
 class DesktopShell(unittest.TestCase):

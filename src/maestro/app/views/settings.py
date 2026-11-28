@@ -1,7 +1,7 @@
 # The settings screen (new file): the writing model (download or choose) and what this device can do.
 import flet as ft
 
-from maestro.app import theme, widgets as w
+from maestro.app import preferences, theme, widgets as w
 from maestro.utils import capabilities, selftest
 
 
@@ -53,6 +53,21 @@ def check_card(app, results):
                             spacing=12))
 
 
+def sync_card():
+    """Nudge the charts and the skeleton against the picture: the player's reported time and the frame on screen can differ by a few tenths of a second, by system."""
+    shown = ft.Text(f"{round(preferences.sync_nudge() * 1000):+d} ms", weight=ft.FontWeight.W_600)
+
+    def moved(e):
+        value = int(round(e.control.value))
+        shown.value = f"{value:+d} ms"
+        preferences.set(preferences.SYNC_NUDGE_MS, value)
+        shown.update()
+    slider = ft.Slider(min=-preferences.LIMIT_MS, max=preferences.LIMIT_MS, divisions=preferences.LIMIT_MS // 25 * 2, value=preferences.sync_nudge() * 1000, on_change=moved)
+    return w.card(ft.Column([w.section("Charts and skeleton in time with the video", ft.Icons.SYNC), w.muted(
+        "If the line and the skeleton run behind the picture, move this up; if they run ahead, down. It takes effect the next time a report is opened.", 12),
+        ft.Row([ft.Container(slider, expand=True), shown], vertical_alignment=ft.CrossAxisAlignment.CENTER)], spacing=10))
+
+
 def build(app, state, results=None):
     top = ft.Row([ft.IconButton(ft.Icons.ARROW_BACK, on_click=lambda e: app.home()), w.heading("Settings", 22)], spacing=4)
-    return ft.Column([w.centered(ft.Column([top, model_card(app, state), device_card(), check_card(app, results)], spacing=16, horizontal_alignment=ft.CrossAxisAlignment.STRETCH))], scroll=ft.ScrollMode.AUTO, expand=True)
+    return ft.Column([w.centered(ft.Column([top, model_card(app, state), sync_card(), device_card(), check_card(app, results)], spacing=16, horizontal_alignment=ft.CrossAxisAlignment.STRETCH))], scroll=ft.ScrollMode.AUTO, expand=True)
