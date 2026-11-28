@@ -225,6 +225,10 @@ the web page did, natively: choose or **record** your playing, choose or **scan*
 the recording beside the pose, the written feedback in a teacher's own words, a chat, live traces that follow the video, a bar-by-bar strip and the most
 important moments (tap one to hear it). The look follows the device's light or dark setting.
 
+- **A professional recording (optional)** can be chosen on the home screen (step 3): the report then lists how your playing differs from theirs among its events and the teacher talks about it (see "Professional reference"). It is a file, not a link.
+- **The charts and the skeleton stay in time with the video.** The player's position events only set a clock; between them the clock runs with the video and the screen is redrawn 25 times a second (a thin line moves over each chart; the chart itself is never re-sent), and a paused video freezes it (`app/views/sync.py`).
+- **Play it again.** In the conversation, "Play it again" records or chooses a new take of the same piece. It is analysed (with a progress window), added as Take 2, 3 ... (chips at the top switch the screen between them), and the teacher is told how it compares with the take before - what is resolved, improved, worse, unchanged or new, and how the scores moved - so it answers like someone who has just heard you try the advice. The professional comparison is made for the first take only.
+
 ```bash
 pip install -e ".[app]"                # (setup.sh / setup.ps1 install it)
 flet run src/main.py                   # a desktop window;  flet run --web src/main.py  for the browser

@@ -9,11 +9,14 @@ import flet as ft
 import flet_video as fv
 
 from maestro.app import theme, widgets as w
+from maestro.app.controller import TAKE_MESSAGE
 from maestro.app.views.charts import Charts, Skeleton
+from maestro.app.views.sync import PlaybackClock, seconds_of
 
 MODULES = ("intonation", "rhythm", "expression", "tone", "bowing", "posture")
 EVENTS_SHOWN = 25
-SYNC_SECONDS = 0.25
+FRAME_SECONDS = 0.04            # the charts and the skeleton are redrawn 25 times a second
+POLL_SECONDS = 1.0              # a slow ask-the-player safety net for platforms that send few position events
 
 
 def number(v):
@@ -41,12 +44,13 @@ class Report:
     def __init__(self, app, report):
         self.app, self.report, self.data = app, report, report.data
         self.alive = True
-        self.video = fv.Video(playlist=[fv.VideoMedia(report.media)], autoplay=False, expand=True, fit=ft.BoxFit.CONTAIN)
+        self.clock = PlaybackClock()
+        self.video = fv.Video(playlist=[fv.VideoMedia(report.media)], autoplay=False, expand=True, fit=ft.BoxFit.CONTAIN, on_position_change=self.on_position)
         T = self.data["traces"]
         self.charts = Charts(T)
         self.skeleton = Skeleton(self.data["pose"]) if self.data.get("pose") else None
         self.feedback_box = ft.Column(spacing=10)
-        self.log = ft.Column(spacing=8)
+        self.log = ft.Column(self._log_controls(), spacing=8)
         self.question = ft.TextField(hint_text="Ask about your playing, e.g. why is bar 12 out of tune?", expand=True, border_radius=24, dense=True, filled=True,
                                      on_submit=lambda e: self.app.run(self.send))
         self.control = self._build()
@@ -56,21 +60,55 @@ class Report:
         d = self.data
         rings = [w.score_ring("overall", d["scores"].get("overall"), size=104, stroke=10)] + [w.score_ring(m, d["scores"][m]) for m in MODULES if m in d["scores"]]
         head = ft.Row([ft.IconButton(ft.Icons.ARROW_BACK, tooltip="Back", on_click=lambda e: self._leave()), w.heading("Your report", 22)], spacing=4)
-        unavailable = [w.pill(f"{m}: not assessed", ft.Colors.OUTLINE) for m in d["unavailable"]]
+        self.take_row = ft.Row(self._take_chips(), spacing=6)
+        unavailable = [w.pill(f"Professional comparison: {reason}"[:110] if m == "reference" else f"{m}: not assessed", ft.Colors.OUTLINE) for m, reason in d["unavailable"].items()]
+        if any(e["module"] == "reference" for e in d["events"]):
+            unavailable.append(w.pill("Compared with a professional recording", theme.ACCENT, ft.Icons.WORKSPACE_PREMIUM))
         scores = w.card(ft.Column([ft.Row(rings, wrap=True, spacing=22, run_spacing=16, alignment=ft.MainAxisAlignment.CENTER)] +
                                   ([ft.Row(unavailable, wrap=True, spacing=8)] if unavailable else []), spacing=14))
         media = ft.Container(self.video, height=240, border_radius=16, clip_behavior=ft.ClipBehavior.ANTI_ALIAS, bgcolor="#000000")
         media_card = w.card(ft.Column([media] + ([ft.Container(self.skeleton.canvas, alignment=ft.Alignment.CENTER)] if self.skeleton else []), spacing=12), padding=14)
-        feedback = w.card(ft.Column([w.section("What to work on", ft.Icons.AUTO_AWESOME), self.feedback_box], spacing=12))
+        feedback = w.card(ft.Column([w.section("What to work on" + (" (take 1)" if len(self.report.takes) > 1 else ""), ft.Icons.AUTO_AWESOME), self.feedback_box], spacing=12))
         chat = w.card(ft.Column([w.section("Ask your teacher", ft.Icons.CHAT_BUBBLE_OUTLINE,
                                            ft.TextButton("New conversation", on_click=lambda e: self.new_conversation())), self.log,
+                                 ft.Row([ft.FilledTonalButton(content="Play it again", icon=ft.Icons.REPLAY, on_click=lambda e: self.app.run(self.app.retake)),
+                                         w.muted("Record or choose a new take and your teacher will hear what you did with the advice.", 12, expand=True)], spacing=10,
+                                        vertical_alignment=ft.CrossAxisAlignment.CENTER),
                                  ft.Row([self.question, ft.IconButton(ft.Icons.SEND_ROUNDED, icon_color=theme.ACCENT, on_click=lambda e: self.app.run(self.send))], spacing=6)],
                                 spacing=12))
         traces = w.card(ft.Column([w.section("Live traces", ft.Icons.INSIGHTS)] +
                                   [ft.Column([w.muted(title, 12), chart], spacing=4) for title, chart in self.charts.controls], spacing=14))
-        return ft.Column([w.centered(ft.Column([head, scores, media_card, feedback, chat, traces, self._problem_bars(), self._events()], spacing=16,
+        return ft.Column([w.centered(ft.Column([ft.Row([head, self.take_row], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True), scores, media_card, feedback, chat, traces, self._problem_bars(), self._events()], spacing=16,
                                        horizontal_alignment=ft.CrossAxisAlignment.STRETCH))],
                          scroll=ft.ScrollMode.AUTO, expand=True)
+
+    def _take_chips(self):
+        """Take 1, Take 2 ... to switch the screen between the playings (none when there is only one)."""
+        if len(self.report.takes) < 2:
+            return []
+        return [ft.Container(ft.Text(t.label, size=13, weight=ft.FontWeight.W_600, color="#ffffff" if i == self.report.index else None),
+                             padding=ft.Padding.symmetric(horizontal=14, vertical=7), border_radius=999, ink=True,
+                             bgcolor=theme.ACCENT if i == self.report.index else ft.Colors.SURFACE_CONTAINER_HIGH, on_click=lambda e, i=i: self.app.report(i))
+                for i, t in enumerate(self.report.takes)]
+
+    def _log_controls(self):
+        """The conversation as it was: bubbles, and a card for every new take with how each skill's score moved."""
+        out = []
+        for entry in self.report.log:
+            if entry["kind"] == "take":
+                out.append(self._take_card(entry))
+            else:
+                out.append(w.bubble(entry["text"], entry["kind"] == "me"))
+        return out
+
+    def _take_card(self, entry):
+        def change(skill, before, after):
+            color = theme.GOOD if after > before + 2 else theme.BAD if after < before - 2 else ft.Colors.OUTLINE
+            return w.pill(f"{skill} {before:.0f} > {after:.0f}", color)
+        return ft.Container(ft.Column([ft.Row([ft.Icon(ft.Icons.REPLAY, size=18, color=theme.ACCENT), ft.Text(f"{entry['label']} added", weight=ft.FontWeight.W_700),
+                                               ft.TextButton("See this take", on_click=lambda e, i=entry["index"]: self.app.report(i))], spacing=8),
+                                       ft.Row([change(*c) for c in entry["changes"]], wrap=True, spacing=6, run_spacing=6)], spacing=6),
+                            padding=14, border_radius=16, bgcolor=ft.Colors.SURFACE_CONTAINER)
 
     def _problem_bars(self):
         chips = []
@@ -96,24 +134,38 @@ class Report:
         return w.card(ft.Column([w.section("Most important moments", ft.Icons.FLAG_OUTLINED)] + (tiles or [w.muted("No problems were found.")]) + more, spacing=8))
 
     # ---- behaviour ----------------------------------------------------------------------------------------------------
+    def on_position(self, event):
+        """The player's position event: only sets the clock's anchor (cheap); the drawing is done by `sync` at its own pace."""
+        seconds = seconds_of(getattr(event, "data", None))
+        if seconds is not None:
+            self.clock.report(seconds)
+
     async def seek(self, seconds):
+        self.clock.seek(seconds)
         await self.video.seek(ft.Duration(milliseconds=int(seconds * 1000)))
         await self.video.play()
 
     async def sync(self):
-        """Move the charts' playheads and the skeleton with the video until the screen is left."""
-        last = -1.0
+        """Draw the charts' playheads and the skeleton at the clock's time, 25 times a second, until the screen is left. The clock is fed by the player's events;
+        once a second the player is also asked directly, in case a platform sends few events."""
+        last, polled = -1.0, 0.0
         while self.alive:
-            try:
-                t = (await self.video.get_current_position()).in_milliseconds / 1000
-            except Exception:                                    # the player is not ready yet (or has gone): try again
-                t = last
-            if abs(t - last) > 0.04:
+            now = self.clock.now()
+            if now - polled >= POLL_SECONDS:
+                polled = now
+                try:
+                    seconds = seconds_of(await self.video.get_current_position())
+                    if seconds is not None:
+                        self.clock.report(seconds)
+                except Exception:                                # the player is not ready yet (or has gone): the events will do
+                    pass
+            t = self.clock.time()
+            if abs(t - last) > 0.02:
                 last = t
                 self.charts.set_time(t)
                 if self.skeleton:
                     self.skeleton.set_time(t)
-            await asyncio.sleep(SYNC_SECONDS)
+            await asyncio.sleep(FRAME_SECONDS)
 
     def _leave(self):
         self.alive = False
@@ -145,9 +197,12 @@ class Report:
 
     async def send(self):
         text = self.question.value.strip() if self.question.value else ""
-        if not text:
-            return
-        self.question.value = ""
+        if text:
+            self.question.value = ""
+            await self.say(text)
+
+    async def say(self, text):
+        """One turn of the conversation: show the student's words and a waiting bubble, ask the model (off the interface thread), show its answer."""
         self.log.controls += [w.bubble(text, True), w.bubble("...", False)]
         self._refresh()
         try:
@@ -155,6 +210,18 @@ class Report:
         except Exception as e:
             reply = str(e)
         self.log.controls[-1] = w.bubble(reply, False)
+        self._refresh()
+
+    async def took_again(self):
+        """A new take has been analysed: show its card, then let the teacher say how it went."""
+        self.take_row.controls = self._take_chips()                # the chips to switch between takes appear now
+        if w.mounted(self.take_row):
+            self.take_row.update()
+        self.refresh_log()
+        await self.say(TAKE_MESSAGE)
+
+    def refresh_log(self):
+        self.log.controls = self._log_controls()
         self._refresh()
 
     def new_conversation(self):

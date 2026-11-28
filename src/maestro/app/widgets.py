@@ -69,10 +69,12 @@ def score_ring(label, value, size=84, stroke=8):
 
 
 def bubble(text, mine):
-    """One chat message: the student's on the right in the accent colour, the teacher's on the left."""
-    return ft.Row([ft.Container(ft.Text(text, selectable=True, color="#ffffff" if mine else None), padding=ft.Padding.symmetric(horizontal=14, vertical=10),
-                                border_radius=18, bgcolor=theme.ACCENT if mine else ft.Colors.SURFACE_CONTAINER_HIGH, width=None, margin=ft.Margin.only(left=48 if mine else 0, right=0 if mine else 48))],
-                  alignment=ft.MainAxisAlignment.END if mine else ft.MainAxisAlignment.START)
+    """One chat message: the student's on the right in the accent colour, the teacher's on the left. It is as wide as its words need, up to the width of the
+    column (expand_loose), and the text wraps inside it."""
+    inner = ft.Container(ft.Text(text, selectable=True, color="#ffffff" if mine else None), padding=ft.Padding.symmetric(horizontal=14, vertical=10), border_radius=18,
+                         bgcolor=theme.ACCENT if mine else ft.Colors.SURFACE_CONTAINER_HIGH, expand=True, expand_loose=True)
+    gap = ft.Container(width=40)
+    return ft.Row([gap, inner] if mine else [inner, gap], alignment=ft.MainAxisAlignment.END if mine else ft.MainAxisAlignment.START)
 
 
 def centered(content, max_width=theme.MAX_WIDTH, padding=ft.Padding.symmetric(horizontal=18, vertical=14)):

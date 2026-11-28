@@ -1,6 +1,7 @@
 """The Flet app without a screen: the controller (analysis, feedback, chat), the views as control trees, and the App's actions against a stand-in page and
 stand-in camera, recorder and file picker. (No Flutter client runs here, so what is checked is the logic and the content of every screen, not pixels.)"""
 import asyncio
+import json
 import sys
 import tempfile
 import unittest
@@ -18,10 +19,10 @@ from test_feedback import FakeOllama, GOOD_ANSWER
 from test_ondevice import photo
 from maestro.app import theme, widgets as w
 from maestro.app.app import App
-from maestro.app.controller import Controller
+from maestro.app.controller import Controller, TAKE_MESSAGE, compare_takes
 from maestro.app.views import analyzing, charts, home, report as report_view, settings as settings_view
 from maestro.app.views.capture import RecordSheet, ScanSheet, allowed, clock
-from maestro.feedback import ollama
+from maestro.feedback import ollama, prompts
 from maestro.utils.errors import InputError
 from maestro.vision.pose_io import save_pose
 
@@ -266,7 +267,7 @@ class ViewTests(WithApp):
         all_charts = charts.Charts(data["traces"])
         self.assertEqual(len(all_charts.controls), 4)                                            # + the bow
         all_charts.set_time(5.0)
-        self.assertEqual(all_charts._heads[0][1].points[0].x, 5.0)                               # the playhead moved
+        self.assertEqual(all_charts.time, 5.0)                                                    # the playheads moved
 
 
 class AppActions(WithApp):
@@ -445,6 +446,257 @@ class Packaging(unittest.TestCase):
         self.assertEqual(config["tool"]["flet"]["app"]["path"], "src")
         self.assertIn("NSMicrophoneUsageDescription", config["tool"]["flet"]["ios"]["info"])
         self.assertIn("app", config["project"]["optional-dependencies"])
+
+
+class FakeTime:
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
+class TakesAndReference(WithApp):
+    """The professional recording chosen on the home screen, and playing again inside the conversation."""
+
+    def two_takes(self, second_in_tune=True):
+        (self.d / "s.musicxml").write_text(minuet_musicxml(100))
+        write_wav(self.d / "first.wav", play_minuet(bars=slice(2, 5), jitter=0.01, tuning_cents=45))                     # sharp and a little uneven
+        write_wav(self.d / "second.wav", play_minuet(bars=slice(2, 5), jitter=0.0, tuning_cents=0 if second_in_tune else 45))
+        self.controller.set_video(self.d / "first.wav")
+        self.controller.set_score(self.d / "s.musicxml")
+        report = self.controller.analyze(lambda info: None)
+        take = self.controller.add_take(self.d / "second.wav", lambda info: None)
+        return report, take
+
+    def test_the_home_screen_offers_the_reference_and_remembers_the_choice(self):
+        app = SimpleNamespace(controller=self.controller, run=lambda *a, **k: None, settings=lambda: None, home=lambda: None)
+        text = w.texts(home.build(app))
+        self.assertIn("3  A professional recording (optional)", text)
+        self.assertIn("Choose a professional recording", text)
+        self.controller.set_reference(self.d / "pro.wav")
+        text = w.texts(home.build(app))
+        self.assertIn("pro.wav", text)
+        self.assertNotIn("Choose a professional recording", text)
+        self.controller.set_reference(None)
+        self.assertIsNone(self.controller.reference)
+
+    def test_choosing_the_reference_on_the_desktop_sets_it(self):
+        page = FakePage()
+        app = App(page, self.controller)
+        app.picker = SimpleNamespace(pick_files=lambda **kw: _result([SimpleNamespace(path=str(self.d / "pro.wav"))]))
+        asyncio.run(app.pick_reference())
+        self.assertEqual(self.controller.reference, str(self.d / "pro.wav"))
+        self.assertIn("pro.wav", w.texts(page.controls[-1]))
+
+    def test_the_analysis_with_a_reference_shows_the_stage_and_puts_the_differences_among_the_events(self):
+        from test_reference import with_orchestra
+        take, score = files(self.d)
+        write_wav(self.d / "pro.wav", with_orchestra(play_minuet(bpm=80, vibrato_cents=25, jitter=0.01, seed=3)))
+        self.controller.set_video(take)
+        self.controller.set_score(score)
+        self.controller.set_reference(self.d / "pro.wav")
+        stages = []
+        report = self.controller.analyze(lambda info: stages.append(info["stage"]))
+        self.assertIn("reference", stages)
+        self.assertTrue(any(e["module"] == "reference" for e in report.data["events"]))
+        self.controller.set_reference(None)
+        stages.clear()
+        self.controller.analyze(lambda info: stages.append(info["stage"]))
+        self.assertNotIn("reference", stages)
+
+    def test_a_reference_that_cannot_be_used_says_why_on_the_report(self):
+        take, score = files(self.d)
+        write_wav(self.d / "other.wav", synth([(60 + (i * 5) % 17, 0.3 + 0.5 * i, 0.4) for i in range(32)]))
+        for path, expected in ((self.d / "other.wav", "does not match the score"),):
+            self.controller.set_video(take)
+            self.controller.set_score(score)
+            self.controller.set_reference(path)
+            report = self.controller.analyze(lambda info: None)
+            self.assertIn(expected, report.data["unavailable"]["reference"])
+            view = report_view.Report(SimpleNamespace(controller=self.controller, run=lambda *a, **k: None, home=lambda: None), report)
+            self.assertTrue(any(t.startswith("Professional comparison: ") and "does not match the score" in t for t in w.texts(view.control)))
+
+    def test_comparing_takes_names_what_was_fixed_what_remains_and_what_is_new(self):
+        def data(scores, *events):
+            return {"scores": scores, "events": [{"module": m, "category": c, "measure": bar, "severity": s} for m, c, bar, s in events]}
+        before = data({"intonation": 60.0, "rhythm": 90.0, "overall": 75.0}, ("intonation", "sharp", 4, 0.8), ("intonation", "sharp", 7, 0.7), ("rhythm", "late", 3, 0.5),
+                      ("tone", "scratchy", 5, 0.4), ("reference", "tempo_vs_reference", 4, 0.4), ("rhythm", "tiny", 1, 0.05))
+        after = data({"intonation": 85.0, "rhythm": 88.0, "overall": 86.0}, ("intonation", "sharp", 7, 0.3), ("rhythm", "late", 3, 0.55), ("tone", "scratchy", 5, 0.75),
+                     ("rhythm", "rushed", 9, 0.5))
+        got = compare_takes(before, after)
+        self.assertEqual(got["scores"], {"before": {"intonation": 60, "rhythm": 90, "overall": 75}, "after": {"intonation": 85, "rhythm": 88, "overall": 86}})
+        self.assertEqual([(i["skill"], i["kind"], i["bar"]) for i in got["resolved"]], [("intonation", "sharp", 4)])          # gone
+        self.assertEqual([(i["bar"], i["severity_before"], i["severity_after"]) for i in got["improved"]], [(7, 0.7, 0.3)])
+        self.assertEqual([(i["skill"], i["bar"]) for i in got["worse"]], [("tone", 5)])
+        self.assertEqual([(i["skill"], i["bar"]) for i in got["unchanged"]], [("rhythm", 3)])
+        self.assertEqual([(i["kind"], i["bar"]) for i in got["new"]], [("rushed", 9)])
+        self.assertNotIn("tempo_vs_reference", json.dumps(got))                                                                 # the professional comparison is for take 1 only
+        self.assertNotIn("tiny", json.dumps(got))                                                                               # trivial problems are not worth mentioning
+
+    def test_a_second_take_is_analysed_added_and_compared_with_the_first(self):
+        report, take = self.two_takes()
+        self.assertEqual([t.label for t in report.takes], ["Take 1", "Take 2"])
+        self.assertIs(report.takes[1], take)
+        self.assertEqual(report.index, 0)                                                      # the screen stays on take 1 until asked
+        scores = report.follow_up["scores"]
+        self.assertGreater(scores["after"]["intonation"], scores["before"]["intonation"])     # in tune now
+        self.assertTrue(report.follow_up["resolved"] or report.follow_up["improved"])
+        card = report.log[-1]
+        self.assertEqual((card["kind"], card["index"], card["label"]), ("take", 1, "Take 2"))
+        self.assertIn("intonation", [m for m, b, a in card["changes"]])
+        self.assertNotIn("overall", [m for m, b, a in card["changes"]])
+        report.index = 1
+        self.assertEqual(report.media, take.media)                                             # the screen's data follow the chosen take
+
+    def test_the_teacher_is_told_about_the_new_take_in_the_chat(self):
+        report, take = self.two_takes()
+        self.fake.answer = "You fixed the sharpness in the middle bars; now keep the tempo steady."
+        reply = self.controller.ask(TAKE_MESSAGE)
+        self.assertEqual(reply, self.fake.answer)
+        sent = self.fake.chats()[-1]["body"]["messages"]
+        system = sent[0]["content"]
+        self.assertIn("Measurements of the latest take", system)                                  # the NEW take's numbers
+        self.assertIn("How the latest take compares with the take before", system)
+        self.assertIn('"resolved"', system)
+        self.assertIn("scores", system)
+        self.assertEqual(sent[-1]["content"], TAKE_MESSAGE)
+        self.assertEqual([e["kind"] for e in report.log[-3:]], ["take", "me", "ai"])
+        self.assertIn(json.dumps(prompts.compact(report.takes[-1].digest)["scores_0_to_100"], separators=(",", ":")), system)     # the NEW take's own scores
+
+    def test_the_conversation_screen_shows_the_take_and_switches_between_takes(self):
+        report, take = self.two_takes()
+        self.controller.ask("Did it get better?")
+        page = FakePage()
+        app = App(page, self.controller)
+        app.report()
+        screen = page.controls[-1]
+        text = w.texts(screen)
+        self.assertIn("Play it again", [getattr(c, "content", None) for c in w.walk(screen) if isinstance(c, ft.FilledTonalButton)])
+        self.assertIn("Take 2 added", text)
+        self.assertTrue(any(t.startswith("intonation ") and ">" in t for t in text))            # how a score moved
+        self.assertIn("Did it get better?", text)
+        self.assertIn("Take 1", text)                                                           # the chips to switch (also found in the take row)
+        self.assertIn("What to work on (take 1)", text)
+        app.report(1)
+        self.assertEqual(self.controller.report.index, 1)
+        self.assertEqual(app.report_view.data, report.takes[1].data)
+
+    def test_playing_again_from_the_app_runs_the_analysis_and_has_the_teacher_answer(self):
+        page = FakePage()
+        app = App(page, self.controller)
+        take, score = files(self.d)
+        self.controller.set_video(take)
+        self.controller.set_score(score)
+        asyncio.run(app.start_analysis())
+        write_wav(self.d / "again.wav", play_minuet(bars=slice(2, 5), jitter=0.0))
+        self.fake.answer = "Much steadier. Keep that bow speed."
+        asyncio.run(app.add_take(str(self.d / "again.wav")))
+        self.assertEqual(len(self.controller.report.takes), 2)
+        log = self.controller.report.log
+        self.assertEqual([e["kind"] for e in log], ["take", "me", "ai"])
+        self.assertEqual(log[-1]["text"], "Much steadier. Keep that bow speed.")
+        self.assertEqual(page.dialogs and [type(d_) for d_ in page.dialogs if isinstance(d_, ft.AlertDialog)], [])          # the progress window was closed
+        self.assertIn("Take 2 added", w.texts(app.report_view.log))
+        asyncio.run(app.retake())                                                                # the choice dialog opens
+        self.assertIn("Play it again", w.texts(page.dialogs[-1]))
+        self.assertTrue({"Record now", "Choose a recording"} <= set(w.texts(page.dialogs[-1].content)))
+
+    def test_an_unusable_new_take_is_explained_and_changes_nothing(self):
+        page = FakePage()
+        app = App(page, self.controller)
+        take, score = files(self.d)
+        self.controller.set_video(take)
+        self.controller.set_score(score)
+        asyncio.run(app.start_analysis())
+        asyncio.run(app.add_take(str(self.d / "missing.wav")))
+        self.assertEqual(len(self.controller.report.takes), 1)
+        self.assertTrue(any(isinstance(d_, ft.SnackBar) for d_ in page.dialogs))
+
+
+class InTimeWithTheVideo(unittest.TestCase):
+    """views/sync.py: the charts and the skeleton follow the video's own position, extrapolated locally between its events."""
+
+    def setUp(self):
+        from maestro.app.views.sync import PlaybackClock
+        self.now = FakeTime()
+        self.clock = PlaybackClock(self.now)
+
+    def advance(self, seconds):
+        self.now.t += seconds
+
+    def test_between_events_the_clock_runs_with_the_video_and_stops_when_it_pauses(self):
+        self.clock.report(5.0)
+        self.advance(0.1)
+        self.clock.report(5.1)
+        self.advance(0.1)
+        self.assertAlmostEqual(self.clock.time(), 5.2, places=3)                           # extrapolated: no event, no lag
+        self.advance(0.2)
+        self.assertAlmostEqual(self.clock.time(), 5.4, places=3)
+        self.advance(1.0)                                                                   # no change for a second: paused
+        self.assertFalse(self.clock.playing())
+        held = self.clock.time()
+        self.advance(5.0)
+        self.assertEqual(self.clock.time(), held)                                           # holds still
+        self.clock.report(5.1)                                                               # (the last reported position)
+        self.assertAlmostEqual(self.clock.time(), 5.1, places=3)
+
+    def test_rounding_in_the_events_does_not_make_it_jitter_but_a_real_jump_is_followed(self):
+        self.clock.report(10.0)
+        for k in range(1, 20):
+            self.advance(0.05)
+            self.clock.report(10.0 + 0.05 * k + (0.03 if k % 2 else -0.03))                 # an uneven player
+            self.assertLess(abs(self.clock.time() - (10.0 + 0.05 * k)), 0.011)             # the smooth prediction, not the noise
+        self.advance(0.05)
+        self.clock.report(30.0)                                                              # the user dragged the slider
+        self.assertAlmostEqual(self.clock.time(), 30.0, places=3)
+
+    def test_a_seek_is_followed_at_once_and_the_video_that_does_not_play_freezes(self):
+        self.clock.seek(42.0)
+        self.assertEqual(self.clock.time(), 42.0)
+        self.advance(0.2)
+        self.assertAlmostEqual(self.clock.time(), 42.2, places=3)                           # it is expected to play
+        self.advance(1.0)
+        self.assertAlmostEqual(self.clock.time(), 42.0 + 0.2 + 0.0, delta=0.5)
+        held = self.clock.time()
+        self.advance(3.0)
+        self.assertEqual(self.clock.time(), held)
+
+    def test_positions_arrive_as_durations_numbers_or_nonsense(self):
+        from maestro.app.views.sync import seconds_of
+        self.assertEqual(seconds_of(ft.Duration(milliseconds=2500)), 2.5)
+        self.assertEqual(seconds_of(1500), 1.5)
+        self.assertEqual(seconds_of("750"), 0.75)
+        self.assertIsNone(seconds_of(None))
+        self.assertIsNone(seconds_of("soon"))
+
+    def test_the_playhead_moves_a_small_line_and_never_the_chart(self):
+        data = {"pitch": {"t": [0.0, 5.0, 10.0], "midi": [60, 62, 64], "score": [{"start": 0, "end": 10, "midi": 60}]}, "loudness": {"t": [], "db": []}, "notes": []}
+        charts_ = charts.Charts(data)
+        title, stack = charts_.controls[0]
+        chart, head = stack.controls
+        before = [(len(s.points), s.points[0].x) for s in chart.data_series]
+        self.assertEqual(head.left, charts_.AXIS)                                            # at the start before the chart has been laid out
+        charts_._resized(0, 540.0)                                                           # the chart reports its width
+        charts_.set_time(5.0)
+        self.assertAlmostEqual(head.left, charts_.AXIS + 0.5 * (540.0 - charts_.AXIS))      # halfway along the plot area
+        charts_.set_time(99.0)
+        self.assertAlmostEqual(head.left, 540.0)                                              # clamped to the end
+        self.assertEqual([(len(s.points), s.points[0].x) for s in chart.data_series], before)    # the series were not touched
+
+    def test_the_report_feeds_the_clock_from_the_players_events(self):
+        take, score = files(Path(tempfile.mkdtemp()))
+        controller = Controller(Path(tempfile.mkdtemp()))
+        controller.set_video(take)
+        controller.set_score(score)
+        with mock.patch.dict("os.environ", {"MAESTRO_CONFIG": tempfile.mkdtemp()}):
+            data = controller.analyze(lambda info: None)
+        view = report_view.Report(SimpleNamespace(controller=controller, run=lambda *a, **k: None, home=lambda: None), data)
+        self.assertIs(view.video.on_position_change.__self__, view)
+        view.on_position(SimpleNamespace(data=ft.Duration(milliseconds=4000)))
+        self.assertAlmostEqual(view.clock.time(), 4.0, places=1)
+        view.on_position(SimpleNamespace(data=None))                                          # nonsense is ignored
+        self.assertAlmostEqual(view.clock.time(), 4.0, places=1)
 
 
 class DesktopShell(unittest.TestCase):

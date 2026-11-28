@@ -23,20 +23,27 @@ something measured in this recording.
 - "severity" runs 0 (trivial) to 1 (severe); "causes" are hypotheses with a confidence from 0 to 1: say "probably" or "may be", never certain.
 - Events with skill "reference" compare the student with a professional's recording (value = student minus professional); answer questions about the \
 professional recording from them, as another reading to try, never as a mistake.
+- The student may play again after your advice. Then you are given, as measurements, how the latest take compares with the take before ("resolved": a problem \
+that is gone; "improved" and "worse": changed in size; "unchanged": still there; "new": did not exist before; "scores": before and after). Answer like a teacher who has just \
+heard them try your advice: say what they did with it, name what got better and what is still there, mention anything new, and give one thing to do next. Do not invent \
+changes that are not in the measurements.
 - Refer to places by bar number. Be concrete and brief (a short paragraph or a few bullets), warm but honest, plain language.
 - Plain text only: no JSON, no markdown headings."""
 
 
-def system_prompt(digest, feedback=None):
-    """CHAT_SYSTEM + the measurements + the feedback already given."""
-    text = CHAT_SYSTEM + "\n\nMeasurements:\n" + json.dumps(digest, separators=(",", ":"), ensure_ascii=False)
+def system_prompt(digest, feedback=None, follow_up=None):
+    """CHAT_SYSTEM + the measurements (of the latest take) + the feedback already given (on the first) + how the latest take compares with the one before."""
+    text = CHAT_SYSTEM + "\n\nMeasurements" + (" of the latest take" if follow_up else "") + ":\n" + json.dumps(digest, separators=(",", ":"), ensure_ascii=False)
+    if follow_up:
+        text += "\n\nHow the latest take compares with the take before:\n" + json.dumps(follow_up, separators=(",", ":"), ensure_ascii=False)
     if feedback:
         text += "\n\nFeedback already given to the student:\n" + feedback.get("text", "")
     return text
 
 
-def reply(digest, feedback, history, question, model=None):
-    """The model's answer to `question` -> {"reply", "model", "warnings", "usage"}. `history`: earlier turns as
+def reply(digest, feedback, history, question, model=None, follow_up=None):
+    """The model's answer to `question` -> {"reply", "model", "warnings", "usage"}. `digest` is that of the latest take; `follow_up`: controller.compare_takes(...)
+    when the student has played again. `history`: earlier turns as
     [{"role": "user" | "assistant", "content": text}, ...] (alternating, starting with the user). LLMError if the question is empty or too
     long, or the call fails."""
     question = (question or "").strip()
@@ -47,6 +54,6 @@ def reply(digest, feedback, history, question, model=None):
     recent = history[-MAX_TURNS:]
     while recent and recent[0]["role"] != "user":               # a window must start with the student
         recent = recent[1:]
-    answer, used, note = ollama.complete_with_fallback(generator.resolve(model), system_prompt(prompts.compact(digest), feedback),
+    answer, used, note = ollama.complete_with_fallback(generator.resolve(model), system_prompt(prompts.compact(digest), feedback, follow_up),
                                                        [*recent, {"role": "user", "content": question}], MAX_TOKENS)
     return {"reply": answer["text"].strip(), "model": used, "warnings": [note] if note else [], "usage": answer["usage"]}

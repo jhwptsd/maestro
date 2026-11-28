@@ -19,8 +19,8 @@ class Analyzing:
                                     stroke_cap=ft.StrokeCap.ROUND)
         self.percent = ft.Text("0%", size=40, weight=ft.FontWeight.W_800)
         self.label = ft.Text("Starting", size=15, text_align=ft.TextAlign.CENTER, color=ft.Colors.ON_SURFACE_VARIANT)
-        dial = ft.Stack([self.ring, ft.Container(self.percent, width=170, height=170, alignment=ft.Alignment.CENTER)], width=170, height=170)
-        self.control = ft.Column([ft.Container(expand=True), dial, ft.Container(self.label, padding=ft.Padding.symmetric(horizontal=28)), ft.Container(w.muted("This can take a few minutes on a long piece. You can leave the app open.", 12, text_align=ft.TextAlign.CENTER),
+        self.dial = ft.Stack([self.ring, ft.Container(self.percent, width=170, height=170, alignment=ft.Alignment.CENTER)], width=170, height=170)
+        self.control = ft.Column([ft.Container(expand=True), self.dial, ft.Container(self.label, padding=ft.Padding.symmetric(horizontal=28)), ft.Container(w.muted("This can take a few minutes on a long piece. You can leave the app open.", 12, text_align=ft.TextAlign.CENTER),
                                                                     padding=ft.Padding.symmetric(horizontal=28)), ft.Container(expand=True)],
                                  horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=22, expand=True)
 

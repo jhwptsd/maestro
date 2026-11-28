@@ -57,6 +57,18 @@ def score_card(app, caps):
     return w.card(ft.Column([w.section("2  The score", ft.Icons.LIBRARY_MUSIC), inner], spacing=14))
 
 
+def reference_card(app, caps):
+    """An optional professional recording of the same piece: the report then shows how the student's playing differs, the soloist's own choices marked as choices."""
+    c = app.controller
+    if c.reference:
+        inner = chosen(ft.Icons.WORKSPACE_PREMIUM, c.reference.replace("\\", "/").rsplit("/", 1)[-1], lambda e: (c.set_reference(None), app.home()))
+    else:
+        inner = ft.Column([w.muted("The report then shows how your playing differs from theirs, bar by bar. Their choices are shown as choices, not as the answer.", 12),
+                           w.option(ft.Icons.WORKSPACE_PREMIUM, "Choose a professional recording", "A WAV, MP3, MP4 or MOV file of the same piece" if caps["ffmpeg"] else "A WAV file",
+                                    lambda e: app.run(app.pick_reference))], spacing=10)
+    return w.card(ft.Column([w.section("3  A professional recording (optional)", ft.Icons.STAR_OUTLINE), inner], spacing=14))
+
+
 def device_card(caps):
     """What this device cannot do, in one quiet card (nothing when everything works)."""
     missing = [name for name, works, _ in capabilities.summary() if not works]
@@ -70,7 +82,7 @@ def device_card(caps):
 def build(app):
     """The home screen as one control."""
     caps = capabilities.detect()
-    body = [take_card(app, caps), score_card(app, caps),
+    body = [take_card(app, caps), score_card(app, caps), reference_card(app, caps),
             w.primary_button("Analyze my playing", ft.Icons.AUTO_AWESOME, lambda e: app.run(app.start_analysis), enabled=app.controller.ready)]
     note = device_card(caps)
     if note is not None:

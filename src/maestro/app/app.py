@@ -11,7 +11,7 @@ import flet as ft
 import flet_audio_recorder as far
 import flet_permission_handler as fph
 
-from maestro.app import theme
+from maestro.app import theme, widgets as w
 from maestro.app.controller import Controller
 from maestro.app.views import analyzing, home, settings
 from maestro.app.views.capture import RecordSheet, ScanSheet
@@ -59,8 +59,10 @@ class App:
     def settings(self):
         self.run(self.settings_screen)
 
-    def report(self):
-        """The report of the analysis just made; the feedback starts being written as it opens."""
+    def report(self, index=None):
+        """The report of the analysis just made (or of take `index` of it); the feedback starts being written as it opens."""
+        if index is not None:
+            self.controller.report.index = index
         view = Report(self, self.controller.report)
         self.show(view.control)                                  # (this ends the previous report's sync loop, so the new view is set after)
         self.report_view = view
@@ -71,6 +73,10 @@ class App:
     async def pick_video(self):
         caps = capabilities.detect()
         await self._pick(self.controller.set_video, home.MEDIA if caps["ffmpeg"] else ["wav"])
+
+    async def pick_reference(self):
+        caps = capabilities.detect()
+        await self._pick(self.controller.set_reference, home.MEDIA if caps["ffmpeg"] else ["wav"])
 
     async def pick_score(self):
         caps = capabilities.detect()
@@ -85,17 +91,74 @@ class App:
         setter(files[0].path)
         self.home()
 
-    async def record_take(self):
-        """Record with the camera where the video can be read afterwards (ffmpeg), else with the microphone; a camera that will not start falls back to the microphone."""
-        def done(path):
-            self.controller.set_video(path)
-            self.home()
+    async def record_take(self, done=None):
+        """Record with the camera where the video can be read afterwards (ffmpeg), else with the microphone; a camera that will not start falls back to the microphone.
+        `done(path)` gets the file (default: it becomes the recording and the home screen is shown again)."""
+        if done is None:
+            def done(path):
+                self.controller.set_video(path)
+                self.home()
         if capabilities.detect()["ffmpeg"]:
             try:
                 return await RecordSheet(self, True, done).open()
             except Exception:
                 self.toast("The camera could not be started: recording the sound only.", error=True)
         await RecordSheet(self, False, done).open()
+
+    async def retake(self):
+        """"Play it again": ask whether to record or to choose a file, then analyse the new take and let the teacher comment on it."""
+        def choose(action, *args):
+            def click(e):
+                self.page.pop_dialog()
+                self.run(action, *args)
+            return click
+        self.page.show_dialog(ft.AlertDialog(title=ft.Text("Play it again"), content=ft.Container(ft.Column([
+            w.muted("Play the same piece once more with the advice in mind. Your teacher will hear what changed.", 13),
+            w.option(ft.Icons.MIC, "Record now", "Use the microphone" + (" or camera" if capabilities.detect()["ffmpeg"] else ""), choose(self.record_take, self.new_take)),
+            w.option(ft.Icons.FOLDER_OPEN, "Choose a recording", "A file of the new take", choose(self.pick_take))], spacing=10), width=420),
+            actions=[ft.TextButton("Cancel", on_click=lambda e: self.page.pop_dialog())]))
+
+    def new_take(self, path):
+        """A new take is ready (recorded or chosen): analyse it."""
+        self.run(self.add_take, path)
+
+    async def pick_take(self):
+        caps = capabilities.detect()
+        files = await self.picker.pick_files(allow_multiple=False, file_type=ft.FilePickerFileType.CUSTOM, allowed_extensions=home.MEDIA if caps["ffmpeg"] else ["wav"])
+        if files and files[0].path:
+            self.new_take(files[0].path)
+        elif files:
+            self.toast("Choose a file stored on this device.", error=True)
+
+    async def add_take(self, path):
+        """Analyse a new take behind a small progress window, add it to the report, and have the teacher comment (the take's card shows how the scores moved)."""
+        view = analyzing.Analyzing()
+        dialog = ft.AlertDialog(modal=True, title=ft.Text("Listening to your new take"),
+                                content=ft.Container(ft.Column([view.dial, ft.Container(view.label, padding=ft.Padding.symmetric(horizontal=8))], spacing=16,
+                                                               horizontal_alignment=ft.CrossAxisAlignment.CENTER, tight=True), width=360, padding=8))
+        self.page.show_dialog(dialog)
+        running = True
+
+        async def ticker():
+            while running:
+                view.tick()
+                self.page.update()
+                await asyncio.sleep(0.25)
+        self.page.run_task(ticker)
+        try:
+            await asyncio.to_thread(self.controller.add_take, path, view.update)
+        except (InputError, ToolMissingError) as e:
+            running = False
+            self.page.pop_dialog()
+            return self.toast(str(e), error=True)
+        except Exception as e:
+            running = False
+            self.page.pop_dialog()
+            return self.toast(f"Something went wrong: {e}", error=True)
+        running = False
+        self.page.pop_dialog()
+        if self.report_view:
+            await self.report_view.took_again()
 
     async def scan_score(self):
         def done(path):

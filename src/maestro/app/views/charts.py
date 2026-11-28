@@ -27,10 +27,15 @@ def _axis(show=True, size=34):
 
 
 class Charts:
-    """The trace charts of a report. `controls`: [(title, chart)]; `set_time(t)` places every playhead."""
+    """The trace charts of a report. `controls`: [(title, control)]; `set_time(t)` places every playhead.
+
+    A playhead is a thin red line laid over the chart (a Stack), moved by changing its `left`: the chart itself, with its hundreds of points, is never re-sent,
+    which is what made the first version lag. The line is placed from the chart's width (the chart reports it when it is laid out) and the room the left axis takes."""
+    AXIS = 40                                    # width reserved for the left axis labels
+    BOTTOM = 26                                  # height reserved for the bottom axis labels
 
     def __init__(self, traces):
-        self.controls, self._heads = [], []
+        self.controls, self._heads, self._widths = [], [], {}
         T = traces
         pitch = thin(T["pitch"]["t"], T["pitch"]["midi"])
         if pitch:
@@ -45,27 +50,41 @@ class Charts:
         bow = T.get("bow")
         if bow and bow.get("t"):
             self._add("Bow position", [(thin(bow["t"], bow["pos"]), theme.ACCENT, 2.0, False)])
+        self.time = 0.0
 
     def _add(self, title, series, dots=False):
         lo = min(p[1] for s in series for p in s[0])
         hi = max(p[1] for s in series for p in s[0])
         pad = (hi - lo) * 0.08 or 1.0
         lo, hi = lo - pad, hi + pad
-        head = fch.LineChartData(points=[fch.LineChartDataPoint(0, lo), fch.LineChartDataPoint(0, hi)], color=theme.BAD, stroke_width=2)
         data = [fch.LineChartData(points=[fch.LineChartDataPoint(x, y) for x, y in pts], color=color, stroke_width=width, curved=False,
                                   dash_pattern=[6, 4] if dashed else None, point=dots) for pts, color, width, dashed in series]
         xs = [p[0] for s in series for p in s[0]]
-        chart = fch.LineChart(data_series=data + [head], min_x=min(xs), max_x=max(xs), min_y=lo, max_y=hi, height=170, interactive=False,
-                              left_axis=_axis(size=40), bottom_axis=_axis(size=26), horizontal_grid_lines=fch.ChartGridLines(color=ft.Colors.with_opacity(0.1, "#808080")),
-                              vertical_grid_lines=None, border=ft.Border.all(0, ft.Colors.TRANSPARENT))
-        self.controls.append((title, chart))
-        self._heads.append((chart, head, lo, hi))
+        chart = fch.LineChart(data_series=data, min_x=min(xs), max_x=max(xs), min_y=lo, max_y=hi, height=170, interactive=False,
+                              left_axis=_axis(size=self.AXIS), bottom_axis=_axis(size=self.BOTTOM),
+                              horizontal_grid_lines=fch.ChartGridLines(color=ft.Colors.with_opacity(0.1, "#808080")),
+                              vertical_grid_lines=None, border=ft.Border.all(0, ft.Colors.TRANSPARENT),
+                              on_size_change=lambda e, key=len(self._heads): self._resized(key, e.width))
+        head = ft.Container(width=2, bgcolor=theme.BAD, left=self.AXIS, top=0, bottom=self.BOTTOM, opacity=0.9)
+        self.controls.append((title, ft.Stack([chart, head], height=170)))
+        self._heads.append((head, min(xs), max(xs)))
+
+    def _resized(self, key, width):
+        self._widths[key] = width
+        self._place(key)
+
+    def _place(self, key):
+        head, lo, hi = self._heads[key]
+        width = self._widths.get(key)
+        if width and hi > lo:
+            head.left = self.AXIS + (min(max(self.time, lo), hi) - lo) / (hi - lo) * (width - self.AXIS)
+            if mounted(head):
+                head.update()
 
     def set_time(self, t):
-        for chart, head, lo, hi in self._heads:
-            head.points = [fch.LineChartDataPoint(t, lo), fch.LineChartDataPoint(t, hi)]
-            if mounted(chart):
-                chart.update()
+        self.time = t
+        for key in range(len(self._heads)):
+            self._place(key)
 
 
 class Skeleton:
