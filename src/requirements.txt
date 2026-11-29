@@ -11,5 +11,4 @@ flet>=1.1
 flet-video
 flet-audio-recorder
 flet-camera
-flet-charts
 flet-permission-handler

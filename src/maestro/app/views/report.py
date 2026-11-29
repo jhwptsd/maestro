@@ -1,24 +1,18 @@
-# The report screen (new file): scores, the recording with the pose beside it, the written feedback and chat, live traces, problem bars and events.
+# The report screen (new file): scores, the recording, the written feedback and chat, problem bars and events.
 #
-# `Report(app, report)` builds the screen from a controller.Report (gui/player.player_data). The recording plays in a flet_video Video; while the screen is
-# on, `sync()` asks the video for its position several times a second and moves the playheads of the charts and the frame of the skeleton (the position is
-# polled because it is simple and the same on every platform). Tapping an event or a bar seeks the video there. Everything the model writes is shown as text.
+# `Report(app, report)` builds the screen from a controller.Report (gui/player.player_data). The recording plays in a flet_video Video; tapping an event or a bar seeks
+# the video there so the student hears it. (Live charts and a drawing of the pose were tried and removed: they looked good but did not help anyone understand
+# their playing or the feedback.) Everything the model writes is shown as text.
 import asyncio
 
 import flet as ft
 import flet_video as fv
 
 from maestro.app import theme, widgets as w
-from maestro.app import preferences
 from maestro.app.controller import TAKE_MESSAGE
-from maestro.app.views.charts import Charts, Skeleton
-from maestro.app.views.sync import PlaybackClock, seconds_of
 
 MODULES = ("intonation", "rhythm", "expression", "tone", "bowing", "posture")
 EVENTS_SHOWN = 25
-FRAME_SECONDS = 0.05            # the charts and the skeleton are redrawn 20 times a second
-POSITION_EVERY = 0.25           # the player is asked for its position this often (and its position events count too)
-PLAYING_EVERY = 0.5             # ... and whether it is playing
 
 
 def number(v):
@@ -46,11 +40,7 @@ class Report:
     def __init__(self, app, report):
         self.app, self.report, self.data = app, report, report.data
         self.alive = True
-        self.clock = PlaybackClock()
-        self.video = fv.Video(playlist=[fv.VideoMedia(report.media)], autoplay=False, expand=True, fit=ft.BoxFit.CONTAIN, on_position_change=self.on_position)
-        T = self.data["traces"]
-        self.charts = Charts(T)
-        self.skeleton = Skeleton(self.data["pose"]) if self.data.get("pose") else None
+        self.video = fv.Video(playlist=[fv.VideoMedia(report.media)], autoplay=False, expand=True, fit=ft.BoxFit.CONTAIN)
         self.feedback_box = ft.Column(spacing=10)
         self.log = ft.Column(self._log_controls(), spacing=8)
         self.question = ft.TextField(hint_text="Ask about your playing, e.g. why is bar 12 out of tune?", expand=True, border_radius=24, dense=True, filled=True,
@@ -69,7 +59,7 @@ class Report:
         scores = w.card(ft.Column([ft.Row(rings, wrap=True, spacing=22, run_spacing=16, alignment=ft.MainAxisAlignment.CENTER)] +
                                   ([ft.Row(unavailable, wrap=True, spacing=8)] if unavailable else []), spacing=14))
         media = ft.Container(self.video, height=240, border_radius=16, clip_behavior=ft.ClipBehavior.ANTI_ALIAS, bgcolor="#000000")
-        media_card = w.card(ft.Column([media] + ([ft.Container(self.skeleton.canvas, alignment=ft.Alignment.CENTER)] if self.skeleton else []), spacing=12), padding=14)
+        media_card = w.card(media, padding=14)
         feedback = w.card(ft.Column([w.section("What to work on" + (" (take 1)" if len(self.report.takes) > 1 else ""), ft.Icons.AUTO_AWESOME), self.feedback_box], spacing=12))
         chat = w.card(ft.Column([w.section("Ask your teacher", ft.Icons.CHAT_BUBBLE_OUTLINE,
                                            ft.TextButton("New conversation", on_click=lambda e: self.new_conversation())), self.log,
@@ -78,9 +68,7 @@ class Report:
                                         vertical_alignment=ft.CrossAxisAlignment.CENTER),
                                  ft.Row([self.question, ft.IconButton(ft.Icons.SEND_ROUNDED, icon_color=theme.ACCENT, on_click=lambda e: self.app.run(self.send))], spacing=6)],
                                 spacing=12))
-        traces = w.card(ft.Column([w.section("Live traces", ft.Icons.INSIGHTS)] +
-                                  [ft.Column([w.muted(title, 12), chart], spacing=4) for title, chart in self.charts.controls], spacing=14))
-        return ft.Column([w.centered(ft.Column([ft.Row([head, self.take_row], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True), scores, media_card, feedback, chat, traces, self._problem_bars(), self._events()], spacing=16,
+        return ft.Column([w.centered(ft.Column([ft.Row([head, self.take_row], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True), scores, media_card, feedback, chat, self._problem_bars(), self._events()], spacing=16,
                                        horizontal_alignment=ft.CrossAxisAlignment.STRETCH))],
                          scroll=ft.ScrollMode.AUTO, expand=True)
 
@@ -136,44 +124,9 @@ class Report:
         return w.card(ft.Column([w.section("Most important moments", ft.Icons.FLAG_OUTLINED)] + (tiles or [w.muted("No problems were found.")]) + more, spacing=8))
 
     # ---- behaviour ----------------------------------------------------------------------------------------------------
-    def on_position(self, event):
-        """The player's position event: one more sample for the clock (cheap); the drawing is done by `sync` at its own pace."""
-        seconds = seconds_of(getattr(event, "data", None))
-        if seconds is not None:
-            self.clock.sample(seconds)
-
     async def seek(self, seconds):
-        self.clock.seek(seconds)
         await self.video.seek(ft.Duration(milliseconds=int(seconds * 1000)))
         await self.video.play()
-
-    async def watch(self):
-        """Ask the player where it is and whether it is playing, and tell the clock. A position is true for the moment halfway between asking and hearing back."""
-        polled_playing = 0.0
-        while self.alive:
-            try:
-                asked = self.clock.now()
-                seconds = seconds_of(await self.video.get_current_position())
-                if seconds is not None:
-                    self.clock.sample(seconds, (asked + self.clock.now()) / 2)
-                if asked - polled_playing >= PLAYING_EVERY:
-                    polled_playing = asked
-                    self.clock.set_playing(bool(await self.video.is_playing()))
-            except Exception:                                    # the player is not ready yet (or has gone): try again
-                pass
-            await asyncio.sleep(POSITION_EVERY)
-
-    async def sync(self):
-        """Draw the charts' playheads and the skeleton at the clock's time, 20 times a second, until the screen is left (`watch` keeps the clock right)."""
-        last, nudge = -1.0, preferences.sync_nudge()
-        while self.alive:
-            t = max(0.0, self.clock.time() + nudge)                  # (a nudge sets the drawing a little ahead of, or behind, the picture: Settings)
-            if abs(t - last) > 0.02:
-                last = t
-                self.charts.set_time(t)
-                if self.skeleton:
-                    self.skeleton.set_time(t)
-            await asyncio.sleep(FRAME_SECONDS)
 
     def _leave(self):
         self.alive = False

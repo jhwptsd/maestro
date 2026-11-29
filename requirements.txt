@@ -15,7 +15,6 @@ flet>=1.1         # the app (extra `app`)
 flet-video
 flet-audio-recorder
 flet-camera
-flet-charts
 flet-permission-handler
 Pillow
 

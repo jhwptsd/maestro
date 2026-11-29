@@ -1,7 +1,7 @@
 # maestro
 [WIP] An app that takes a video of a violin performance alongside a score and provides personalized feedback: it aligns the
 audio, video and score, measures pitch, timing, expression, tone, bowing and posture, and reports every problem as a
-quantitative event (what, when, why) in a player with live charts.
+quantitative event (what, when, why) in a report (the app) or a player with live charts (the older web page).
 
 Contents: [Install](#install) · [Use the app](#use-the-app) · [Train the models](#train-the-models) · [Folders](#folders) ·
 [Tests](#tests) · [Status](#status)
@@ -222,11 +222,9 @@ causes come from the measured features inside each window. It is zero-shot and c
 
 `src/main.py` is the app: one Python code base for Windows, macOS, Linux, Android and iOS, built with [Flet](https://flet.dev) (Flutter underneath). It does what
 the web page did, natively: choose or **record** your playing, choose or **scan** the score, a progress ring while it analyses, then a report with score rings,
-the recording beside the pose, the written feedback in a teacher's own words, a chat, live traces that follow the video, a bar-by-bar strip and the most
-important moments (tap one to hear it). The look follows the device's light or dark setting.
+the recording, the written feedback in a teacher's own words, a chat, a bar-by-bar strip and the most important moments (tap one to hear it). The look follows the device's light or dark setting.
 
 - **A professional recording (optional)** can be chosen on the home screen (step 3): the report then lists how your playing differs from theirs among its events and the teacher talks about it (see "Professional reference"). It is a file, not a link.
-- **The charts and the skeleton stay in time with the video.** The clock that drives them is fed by asking the player where it is (four times a second, each answer counted for the moment halfway between asking and hearing back) and whether it is playing; while it plays the clock runs on by itself, each answer only nudges it, and the screen is redrawn 20 times a second. A thin line moves over each chart (the chart is never re-sent) and the skeleton's shapes are moved in place (a few numbers per frame). If the player's time and the picture still differ on your system, Settings has a nudge of up to 400 ms either way (`app/views/sync.py`, `app/preferences.py`).
 - **Play it again.** In the conversation, "Play it again" records or chooses a new take of the same piece. It is analysed (with a progress window), added as Take 2, 3 ... (chips at the top switch the screen between them), and the teacher is told how it compares with the take before - what is resolved, improved, worse, unchanged or new, and how the scores moved - so it answers like someone who has just heard you try the advice. The professional comparison is made for the first take only.
 
 ```bash
