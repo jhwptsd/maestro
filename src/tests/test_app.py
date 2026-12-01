@@ -91,7 +91,7 @@ class ControllerTests(WithApp):
         self.assertEqual(seen[-1]["stage"], "done")
         self.assertNotIn("reference", [i["stage"] for i in seen])
         self.assertEqual((report.kind, Path(report.media).name), ("audio", "take.wav"))
-        self.assertTrue({"scores", "events", "traces", "unavailable"} <= set(report.data))
+        self.assertTrue({"scores", "events", "bars", "unavailable"} <= set(report.data))
         self.assertIn("overall", report.data["scores"])
         self.assertIn("scores_0_to_100", report.digest)
         self.assertIs(self.controller.report, report)
@@ -426,6 +426,31 @@ class Packaging(unittest.TestCase):
         self.assertEqual(config["tool"]["flet"]["app"]["path"], "src")
         self.assertIn("NSMicrophoneUsageDescription", config["tool"]["flet"]["ios"]["info"])
         self.assertIn("app", config["project"]["optional-dependencies"])
+
+
+class ReportData(WithApp):
+    """app/report_data.py: what the report screen gets from an analysed performance."""
+
+    def test_scores_events_and_the_start_of_every_bar_played(self):
+        take, score = files(self.d)
+        self.controller.set_video(take)
+        self.controller.set_score(score)
+        report = self.controller.analyze(lambda info: None)
+        data = report.data
+        self.assertEqual(sorted(data), ["bars", "duration", "events", "scores", "unavailable"])                 # no traces, no pose, no page
+        self.assertEqual([b["measure"] for b in data["bars"]], [3, 4, 5])                                      # the bars the student played, in order
+        starts = [b["start"] for b in data["bars"]]
+        self.assertEqual(starts, sorted(starts))
+        self.assertGreater(data["duration"], starts[-1])
+        self.assertTrue(data["events"])
+        self.assertTrue(all({"id", "module", "category", "start", "measure", "severity", "causes"} <= set(e) for e in data["events"]))
+        self.assertTrue(all(len(c) == 2 for e in data["events"] for c in e["causes"]))                         # [slug, confidence]
+        json.dumps(data)
+
+    def test_the_recording_that_is_played_is_the_video_or_the_upload(self):
+        from maestro.app.report_data import media_source
+        self.assertEqual(media_source(SimpleNamespace(video="v.mp4", audio_source="a.wav")), ("v.mp4", "video"))
+        self.assertEqual(media_source(SimpleNamespace(video=None, audio_source="a.wav")), ("a.wav", "audio"))
 
 
 class DesktopShell(unittest.TestCase):

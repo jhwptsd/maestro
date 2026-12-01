@@ -176,7 +176,7 @@ class Audit(unittest.TestCase):
         self.assertEqual(self.audit.feature_of("audio/backends/crepe.py"), "Pitch: CREPE")
         self.assertEqual(self.audit.feature_of("audio/features.py"), "Notes, alignment and the score (MusicXML, MIDI)")
         self.assertEqual(self.audit.feature_of("assessment/neural.py"), "Tone and expression model (CLAP)")
-        self.assertIsNone(self.audit.feature_of("gui/server.py"))
+        self.assertIsNone(self.audit.feature_of("utils/progress.py"))
 
     def test_the_phone_path_needs_nothing_but_numpy_and_scipy_at_the_top_of_a_file(self):
         """The regression guard of the audit: a top-level import of a package with no iOS build in the features a phone uses fails here."""

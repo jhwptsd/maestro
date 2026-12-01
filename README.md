@@ -1,7 +1,7 @@
 # maestro
 [WIP] An app that takes a video of a violin performance alongside a score and provides personalized feedback: it aligns the
 audio, video and score, measures pitch, timing, expression, tone, bowing and posture, and reports every problem as a
-quantitative event (what, when, why) in a report (the app) or a player with live charts (the older web page).
+quantitative event (what, when, why) in a report you can play along with.
 
 Contents: [Install](#install) · [Use the app](#use-the-app) · [Train the models](#train-the-models) · [Folders](#folders) ·
 [Tests](#tests) · [Status](#status)
@@ -54,22 +54,10 @@ pip install -e ".[audio,neural,dev]"          # everything except VioPose (which
 
 The rule-based analysis works as soon as the package is installed; the CLAP judgement is an optional extra on top.
 
-**Web GUI**: `python src/scripts/serve.py [PORT]` (or `maestro-gui`), open http://127.0.0.1:8000, upload a recording (video or
-audio) and the score, **or record the take and scan the music right there**: "Record with the camera instead" films you with the
-microphone (the stop button puts the take into the form) and "Scan the sheet music with the camera instead" photographs the pages (one photo per page;
-each is cleaned of shadow and uneven light, several become one PDF; reading a scan needs Audiveris, and works best with the page flat and the camera square above it).
-This uses the browser's camera access, which it allows on `localhost` and over https and asks you to permit. Where a browser cannot stream the camera,
-the same buttons open the phone's own camera app instead (front camera for the take, back camera for the page). A progress bar follows the upload and then the analysis stage by stage (converting the video, finding the pitch,
-waiting for the body-movement analysis, which is the slowest step, ...; how far a stage has got is not known, so the bar eases
-towards the end of the current stage). The report is a player: the recording plays with a skeleton of the estimated pose beside it (front and
-side view; VioPose gives 3D joints without a camera calibration, so the pose cannot be drawn over the picture itself), and live
-charts trace out as it plays: pitch against the written notes, loudness, timing error per note, bow position and speed,
-shoulder tilt, elbow angles and left-hand position, each shading the problems of its own skills. Below are a score per
-skill, a timeline of problem areas, one button per bar coloured by its worst problem, and a sortable event table (click a
-row to jump there; clicking the timeline seeks). The score viewer (written vs played notation) is folded away at the bottom.
+**The app**: `flet run src/main.py` (see [The app](#the-app-flet)): choose or record your playing, choose or scan the score, and read the report.
 
 **Command line**: `python src/scripts/analyze.py performance.mp4 score.musicxml out/ [--pitch-backend crepe|yin|pyin|basic_pitch]
-[--neural clap] [--no-feedback] [--model NAME]` writes `out/report.html` (open it next to the media it saved there), `out/assessment.json` (all events) and the
+[--neural clap] [--no-feedback] [--model NAME]` writes `out/assessment.json` (all events), `out/feedback.json` (the written feedback, when Ollama is running) and the
 intermediate files (`pose.json`, converted video, ...).
 
 **Python**:
@@ -139,7 +127,7 @@ The analysis gives numbers; a small language model running **on your own compute
 a few natural paragraphs (what is going well, what will help most and where, why it probably happens, what to practise), not a list of points, and
 then answers follow-up questions in a chat (`maestro/feedback/`). There is no account, key or internet use: it runs through
 [Ollama](https://ollama.com/download) (free; or `setup.ps1 -LocalModel` / `./setup.sh --local-model`). Start Ollama and download a model once
-(a button on the start page with a progress bar, or `ollama pull llama3.2:3b`); a model you already have (e.g. `qwen3.5:4b`) is used as it is.
+(Settings in the app, with a progress toast, or `ollama pull llama3.2:3b`); a model you already have (e.g. `qwen3.5:4b`) is used as it is.
 
 - **Models**: the ones offered are small 4-bit models of 1 to 4 billion parameters (Llama 3.2 1B/3B, Qwen 3.5 4B, Qwen 2.5 1.5B, Gemma 2 2B,
   Phi 3.5 mini), light enough for a laptop and for a recent phone. For them Maestro sends a compact summary (the 10 worst events, 5 worst bars),
@@ -163,8 +151,8 @@ and bar check, `feedback/chat.py` the conversation, `feedback/settings.py` the s
 
 ### Professional reference (`maestro/reference/`)
 
-Compare your playing with a professional's, without treating the professional as an answer key. Give a recording (an audio or video
-file) with `analyze.py ... --reference FILE` or `analyze(..., reference=...)`; the differences appear among the report's events and in the written feedback. (It is a command-line / library feature for now: the start page does not offer it, and links such as YouTube are not supported: download the recording and give its file.)
+Compare your playing with a professional's, without treating the professional as an answer key. Choose a recording (an audio or video
+file) on the app's home screen (step 3), or give it with `analyze.py ... --reference FILE` or `analyze(..., reference=...)`; the differences appear among the report's events and in the written feedback. (Links such as YouTube are not supported: download the recording and give its file.)
 
 1. **Load** (`load_video.py`): any audio or video file ffmpeg reads (recordings over an hour are refused). Respect the copyright of the recording.
 2. **Clip** (`process.py`): the recording is aligned with the score and cut, audio and video, to **the bars you played** (plus a short lead-in and tail),
@@ -220,8 +208,7 @@ causes come from the measured features inside each window. It is zero-shot and c
 
 ## The app (Flet)
 
-`src/main.py` is the app: one Python code base for Windows, macOS, Linux, Android and iOS, built with [Flet](https://flet.dev) (Flutter underneath). It does what
-the web page did, natively: choose or **record** your playing, choose or **scan** the score, a progress ring while it analyses, then a report with score rings,
+`src/main.py` is the app: one Python code base for Windows, macOS, Linux, Android and iOS, built with [Flet](https://flet.dev) (Flutter underneath). It lets you choose or **record** your playing, choose or **scan** the score, a progress ring while it analyses, then a report with score rings,
 the recording, the written feedback in a teacher's own words, a chat, a bar-by-bar strip and the most important moments (tap one to hear it). The look follows the device's light or dark setting.
 
 - **A professional recording (optional)** can be chosen on the home screen (step 3): the report then lists how your playing differs from theirs among its events and the teacher talks about it (see "Professional reference"). It is a file, not a link.
@@ -229,13 +216,13 @@ the recording, the written feedback in a teacher's own words, a chat, a bar-by-b
 
 ```bash
 pip install -e ".[app]"                # (setup.sh / setup.ps1 install it)
-flet run src/main.py                   # a desktop window;  flet run --web src/main.py  for the browser
+flet run src/main.py                   # a desktop window
 flet build windows|macos|linux         # an installable desktop app
 flet build apk | ipa                   # a phone app: needs the Flutter SDK (and Xcode for iOS); settings are in pyproject.toml [tool.flet]
 ```
 
 `app/controller.py` holds the logic without any screen code, `app/views/` the screens (home, progress, report, settings, camera and microphone sheets), `app/theme.py`
-and `app/widgets.py` the look. The old web GUI (`python src/scripts/serve.py`) still exists beside it.
+and `app/widgets.py` the look, `app/report_data.py` what the report takes from an analysis.
 
 ### The Windows, macOS and Linux app
 
@@ -282,8 +269,8 @@ needs scipy; if there is none, its few signal functions have to be replaced by n
 | folder | contents |
 |---|---|
 | `src/main.py` | the Flet app's entry point (`app/` in the package: screens, controller, theme) |
-| `src/maestro/` | the package: `preprocessing`, `audio`, `score`, `alignment`, `vision`, `assessment`, `reference`, `feedback`, `fusion` (outlined, not implemented yet), `gui`, `utils` (see the header comment of each file) |
-| `src/scripts/` | command-line tools: `analyze.py`, `serve.py`, `setup_viopose.py`, `convert_viopose.py`, `bench_pitch.py`, `tune_denoise.py`, `build_desktop.py`, `export_crepe_onnx.py`, `make_icon.py`, `ios_audit.py` |
+| `src/maestro/` | the package: `preprocessing`, `audio`, `score`, `alignment`, `vision`, `assessment`, `reference`, `feedback`, `fusion` (outlined, not implemented yet), `app`, `utils` (see the header comment of each file) |
+| `src/scripts/` | command-line tools: `analyze.py`, `setup_viopose.py`, `convert_viopose.py`, `bench_pitch.py`, `tune_denoise.py`, `build_desktop.py`, `export_crepe_onnx.py`, `make_icon.py`, `ios_audit.py` |
 | `src/training/` | (reserved for training scripts) |
 | `src/tests/` | the tests (`pytest`) |
 | `src/docs/` | longer documentation (visual analysis, VioPose, visual pitch) |
@@ -294,12 +281,12 @@ needs scipy; if there is none, its few signal functions have to be replaced by n
 ## Tests
 
 `pytest` (or `PYTHONPATH=src python -m unittest discover -s src/tests`) runs everything without network access or downloads
-(VioPose is replaced by a fake). One test drives the report page in headless Chromium and is skipped without `node` + `playwright`.
+(VioPose is replaced by a fake).
 
 ## Status
 
 Implemented: audio extraction, selectable pitch/transcription backends, score conversion, score-audio alignment, assessment of
-pitch, timing, expression, tone, bowing and posture as quantitative events with causes, denoising, the player GUI, VioPose
+pitch, timing, expression, tone, bowing and posture as quantitative events with causes, denoising, the app, VioPose
 movement analysis, GPU-aware pitch estimation, written feedback and chat from a local model, and the professional reference comparison. The `fusion/` folder (learned
 encoders, multimodal fusion, prediction heads) and the offline evaluation of the feedback against teachers' comments are outlined but not
-implemented yet. The professional reference (`reference/`) works from the GUI, the command line and `analyze()`.
+implemented yet. The professional reference (`reference/`) works from the app, the command line and `analyze()`.

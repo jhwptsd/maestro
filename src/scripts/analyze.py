@@ -1,4 +1,5 @@
-"""CLI: python src/scripts/analyze.py VIDEO SCORE [OUT_DIR] [--pitch-backend NAME]."""
+"""CLI: python src/scripts/analyze.py VIDEO SCORE [OUT_DIR] [--pitch-backend NAME]: analyse a recording and write assessment.json (every event), feedback.json
+and, with --reference, reference.json into OUT_DIR. (The app, src/main.py, is the interface for people.)"""
 import argparse
 import json
 import sys
@@ -6,7 +7,6 @@ from pathlib import Path
 
 from maestro import analyze
 from maestro.audio.pitch import DEFAULT_PITCH_BACKEND, list_pitch_backends
-from maestro.gui.report import build_page, copy_media
 from maestro.feedback.generator import generate_feedback
 from maestro.reference.process import reference_summary
 from maestro.utils.progress import Tracker
@@ -71,9 +71,8 @@ def main():
         (out / "reference.json").write_text(json.dumps(reference_summary(perf.reference), indent=1), encoding="utf-8")
     elif args.reference:
         print(f"reference: {perf.assessment['reference']['reason']}")
-    (out / "report.html").write_text(build_page(perf, copy_media(perf, out)), encoding="utf-8")
     (out / "assessment.json").write_text(json.dumps(perf.assessment["synthesis"], indent=1), encoding="utf-8")
-    print(f"report: {out / 'report.html'}\nassessment events (JSON): {out / 'assessment.json'}")
+    print(f"assessment events (JSON): {out / 'assessment.json'}")
     print(f"pitch backend: {perf.audio_features['pitch_backend']} ({perf.audio_features.get('pitch_runtime') or 'n/a'})")
     print("seconds per stage: " + ", ".join(f"{k} {v:.1f}" for k, v in perf.timings.items()) + "  (pose runs alongside the audio stages)")
     intonation, rhythm = perf.assessment["intonation"], perf.assessment["rhythm"]

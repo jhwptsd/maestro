@@ -4,7 +4,7 @@
 # no internet once a model is downloaded, and nothing leaves the computer. The suggested models are small 4-bit models of 1 to 4 billion
 # parameters, light enough for a laptop and for a recent phone. Ollama's own API is used (not the OpenAI-style one) because it lets us
 # set the context window (its default of 2048 tokens would silently cut the prompt), ask for JSON-only output and switch "thinking" off.
-# Because the models are small, the digest sent to them is made compact (prompts.compact). Used by generator.py, chat.py and gui/server.py.
+# Because the models are small, the digest sent to them is made compact (prompts.compact). Used by generator.py, chat.py and app/controller.py.
 # Errors are `LLMError`s whose message is fit to show to the user; `.status` carries the HTTP status if there was one. `OLLAMA_HOST`
 # moves the server (Ollama's own setting); tests point `BASE_URL` at a fake.
 import json
@@ -137,7 +137,7 @@ def complete_with_fallback(model, system, messages, max_tokens=2000, json_mode=F
             raise
         other = pick_model(list_models(), exclude={model})
         if other is None:
-            raise LLMError(f"The model {model} is not downloaded, and no other is: press Download and use on the start page "
+            raise LLMError(f"The model {model} is not downloaded, and no other is: open Settings in the app and download one "
                            f"(or run: ollama pull {DEFAULT_MODEL}).") from None
         return complete(other, system, messages, max_tokens, json_mode), other, f"model {model} is not downloaded, so {other} was used"
 

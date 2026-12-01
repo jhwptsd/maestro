@@ -1,6 +1,6 @@
 # The report screen (new file): scores, the recording, the written feedback and chat, problem bars and events.
 #
-# `Report(app, report)` builds the screen from a controller.Report (gui/player.player_data). The recording plays in a flet_video Video; tapping an event or a bar seeks
+# `Report(app, report)` builds the screen from a controller.Report (data: app/report_data.py). The recording plays in a flet_video Video; tapping an event or a bar seeks
 # the video there so the student hears it. (Live charts and a drawing of the pose were tried and removed: they looked good but did not help anyone understand
 # their playing or the feedback.) Everything the model writes is shown as text.
 import asyncio
@@ -102,7 +102,7 @@ class Report:
 
     def _problem_bars(self):
         chips = []
-        for bar, (severity, t) in bars(self.data["events"], self.data["traces"]["notes"]).items():
+        for bar, (severity, t) in bars(self.data["events"], self.data["bars"]).items():
             color = theme.severity_color(severity) if severity is not None else ft.Colors.OUTLINE_VARIANT
             chips.append(ft.Container(ft.Text(str(bar), size=13, weight=ft.FontWeight.W_700, color="#ffffff" if severity is not None else None), width=40, height=40,
                                       alignment=ft.Alignment.CENTER, border_radius=12, bgcolor=color if severity is not None else ft.Colors.SURFACE_CONTAINER_HIGH, ink=True,

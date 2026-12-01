@@ -11,8 +11,7 @@ from pathlib import Path
 
 from maestro import analyze
 from maestro.feedback import chat, generator, ollama, ondevice, prompts, settings
-from maestro.gui.player import player_data
-from maestro.gui.report import media_source
+from maestro.app.report_data import media_source, report_data
 from maestro.score.scan import pages_to_score_file
 from maestro.utils import capabilities
 from maestro.utils.errors import InputError
@@ -27,7 +26,7 @@ TAKE_MESSAGE = "I practised and played it again with your advice in mind. How di
 
 
 def compare_takes(before, after):
-    """How a new take differs from the one before, as measurements the writing model can read (the player data of both takes, gui/player.player_data): the scores
+    """How a new take differs from the one before, as measurements the writing model can read (the report data of both takes, app/report_data.py): the scores
     before and after, and every problem event matched by (skill, kind, bar) as resolved, improved, worse, unchanged or new, with its severity before and after.
     The comparison with a professional recording (module "reference") is left out: it is made once, for the first take."""
     def worst(data):
@@ -147,7 +146,7 @@ class Controller:
         media, kind = media_source(perf)
         digest = prompts.build_digest(perf)
         on_progress({"stage": "done", "label": "Done", "fraction": 1.0, "ceiling": 1.0})
-        return player_data(perf, str(media), kind, digest=digest), digest, str(media), kind
+        return report_data(perf), digest, str(media), kind
 
     # ---- the writing model ----------------------------------------------------------------------------------------------
     def write_feedback(self):

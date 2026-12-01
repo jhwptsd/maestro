@@ -3,7 +3,7 @@
 # Each assessment file (intonation, rhythm, expression, tone, bowing, posture) returns a plain JSON-compatible dict
 #     {"module", "available", "score" (0-100 or None), "summary": {...}, "events": [event, ...]}
 # whose events all have the same shape (`make_event`), so assessment/synthesize.py can merge them into one report and
-# gui/ can draw them without knowing which module made them:
+# app/ can show them without knowing which module made them:
 #     {"module", "category", "start", "end" (seconds in the performance), "measure", "beat", "score_idx", "perf_idx",
 #      "severity" (0 fine ... 1 severe), "value", "expected", "unit",
 #      "causes": [{"cause" (slug), "confidence" (0-1), "evidence": {measurement: number, ...}}, ...] (most likely first)}

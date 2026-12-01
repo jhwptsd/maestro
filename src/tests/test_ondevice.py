@@ -79,6 +79,20 @@ class WithoutFfmpeg(unittest.TestCase):
         self.assertFalse(perf.assessment["visual_status"]["available"])                   # no video, no body movement: said, not crashed
 
 
+class BrowserRecordings(unittest.TestCase):
+    def test_a_webm_without_a_duration_in_its_header_is_measured_by_decoding_it(self):
+        """What a browser's MediaRecorder writes (no duration, because it cannot seek back to write it) must still be accepted."""
+        import subprocess
+        piped = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=d=3:s=64x64:r=15", "-f", "lavfi", "-i", "sine=d=3",
+                                "-c:v", "libvpx", "-c:a", "libopus", "-f", "webm", "-"], capture_output=True, check=True).stdout
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "take.webm"
+            path.write_bytes(piped)
+            info = probe(path)
+        self.assertTrue(info["has_video"] and info["has_audio"])
+        self.assertAlmostEqual(info["duration"], 3.0, delta=0.2)
+
+
 class Capabilities(unittest.TestCase):
     def test_a_phone_has_only_the_core_and_the_app_is_told_so(self):
         with no_ffmpeg(), mock.patch.object(capabilities, "_has", return_value=False), mock.patch("maestro.score.omr._find_audiveris", return_value=None), \

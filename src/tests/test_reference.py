@@ -11,10 +11,7 @@ import numpy as np
 from helpers import SR, make_video, synth, write_wav
 from minuet import BARS, MIDIS, minuet_musicxml, play_minuet
 from pose_fixture import minuet_notes, synth_pose
-from test_gui import page_data, performance
 from maestro import analyze
-from maestro.gui import server as gui_server
-from maestro.gui.report import build_page
 from maestro.reference import baseline, gaps, isolate, load_video
 from maestro.reference.compare import compare_to_reference
 from maestro.reference.process import clip_range, reference_summary
@@ -331,20 +328,6 @@ class WithVideo(unittest.TestCase):
             self.assertEqual(sorted(result["summary"]["gaps"]["bars_without_video"]), sorted(blind))
             self.assertEqual(blind, [5])
             self.assertFalse([e for e in result["events"] if e["category"] == "bowing_vs_reference" and e["measure"] in blind])
-
-
-class NotInTheGui(unittest.TestCase):
-    """The GUI offers no reference for now (it is a command-line / library feature): nothing on the start page, nothing in the report."""
-
-    def test_the_start_page_and_the_report_have_no_reference_section(self):
-        start = gui_server.INDEX
-        self.assertNotIn("reference", start.lower())
-        self.assertNotIn("youtube", start.lower())
-        with tempfile.TemporaryDirectory() as tmp:
-            page = build_page(performance(Path(tmp)), "media.mp4")
-        self.assertNotIn('id="reference"', page)
-        self.assertNotIn("Compared with a professional", page)
-        self.assertNotIn("reference", page_data(page))
 
 
 def probe_duration(path):

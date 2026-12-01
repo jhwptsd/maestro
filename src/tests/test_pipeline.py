@@ -9,7 +9,6 @@ from unittest import mock
 
 from helpers import make_video, musicxml, synth, write_wav
 from minuet import minuet_musicxml, play_minuet
-from test_gui import page_data
 import maestro
 from maestro import analyze
 from maestro.utils.errors import InputError, MismatchError, PoseUnavailableError
@@ -165,8 +164,8 @@ class Pipeline(unittest.TestCase):
         self.assertLess(performance.assessment["intonation"]["mean_abs_cents"], 15)
         self.assertLess(performance.assessment["rhythm"]["mean_abs_error"], 0.08)
 
-    def test_middle_section_and_report_card(self):
-        from maestro.gui.report import build_page
+    def test_middle_section_and_report_data(self):
+        from maestro.app.report_data import report_data
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             (directory / "minuet.musicxml").write_text(minuet_musicxml())
@@ -177,7 +176,7 @@ class Pipeline(unittest.TestCase):
             )
         section = performance.assessment["section"]
         self.assertEqual((section["first_measure"], section["last_measure"]), (3, 6))
-        self.assertEqual({n["measure"] for n in page_data(build_page(performance, "m.mp4"))["traces"]["notes"]}, {3, 4, 5, 6})
+        self.assertEqual([b["measure"] for b in report_data(performance)["bars"]], [3, 4, 5, 6])
 
     def test_wrong_score_for_recording_raises_mismatch(self):
         played = [69, 71, 72, 74, 76, 74, 72, 71]

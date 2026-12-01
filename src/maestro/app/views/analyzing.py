@@ -6,7 +6,7 @@ import flet as ft
 
 from maestro.app import theme, widgets as w
 
-EASE_SECONDS = 12                # how long the ring takes to creep most of the way across a stage while the stage is working (as the web page did)
+EASE_SECONDS = 12                # how long the ring takes to creep most of the way across a stage while the stage is working
 
 
 class Analyzing:

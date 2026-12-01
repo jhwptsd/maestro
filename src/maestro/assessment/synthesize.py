@@ -11,7 +11,7 @@
 #    "links": [{"events": [id, id], "modules": [a, b], "start", "end", "categories": [a, b], "causes": [a, b]}]
 #               events from different modules that overlap in time (the leading cause of each, for the feedback stage),
 #    "unavailable": {module: reason}}
-# gui/report.py draws it and feedback/generator.py is meant to read it, so the schema is the contract between them.
+# app/report_data.py (the report screen) and feedback/prompts.py (the digest the writing model reads) read it, so the schema is the contract between them.
 import numpy as np
 
 from maestro.assessment.events import jsonable

@@ -1,7 +1,7 @@
 # Which local model writes the feedback (rewritten: there is nothing else to set up).
 #
 # The chosen model name is kept per user in `llm.json` in the config folder ($MAESTRO_CONFIG, else %APPDATA%\maestro on Windows,
-# ~/.config/maestro elsewhere). Without a choice the best installed model is used (ollama.pick_model). gui/server.py sets it when a model
+# ~/.config/maestro elsewhere). Without a choice the best installed model is used (ollama.pick_model). app/controller.py sets it when a model
 # is downloaded or selected; feedback/generator.py reads it.
 import json
 import os

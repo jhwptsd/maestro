@@ -12,7 +12,7 @@ with the audio results.
           -> assessment/bowing.py, assessment/posture.py           consistency and stability metrics
           -> vision/visual_pitch.py                                pitch implied by the left hand (video only)
 
-Results are in `Performance.assessment` (`visual_status`, `bowing`, `posture`, `visual_pitch`) and in the GUI
+Results are in `Performance.assessment` (`visual_status`, `bowing`, `posture`, `visual_pitch`) and in the app
 player page (bow, shoulder-tilt, elbow-angle and left-hand traces, and the skeleton beside the video). Without a pose source the
 stage is skipped and those traces are absent.
 

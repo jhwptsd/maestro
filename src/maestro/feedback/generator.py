@@ -5,7 +5,7 @@
 #   {"model", "text" (what a teacher would say: paragraphs separated by blank lines, no lists), "warnings": [...], "usage": {"input", "output"}}
 # Only the digest goes to the model (numbers, bar numbers, short labels), and the model runs on this computer. The text is free prose, so the only
 # check is on the bars it names: `check_bars` warns about a bar that is outside the stretch the student played or that the analysis flagged
-# nothing in, so the feedback cannot send the student to a place the analysis never looked at. gui/server.py calls this on request (the
+# nothing in, so the feedback cannot send the student to a place the analysis never looked at. app/controller.py calls this on request (the
 # analysis itself never calls the model), as does `analyze.py`.
 import re
 
@@ -37,7 +37,7 @@ def resolve(model=None):
     nothing is downloaded yet."""
     model = model or settings.get_model() or ollama.pick_model(ollama.list_models())
     if not model:
-        raise ollama.LLMError("No local model is downloaded yet: open the start page, \"Written feedback\", and press Download and use "
+        raise ollama.LLMError("No local model is downloaded yet: open Settings in the app and download one "
                               f"(or run: ollama pull {ollama.DEFAULT_MODEL}).")
     return model
 

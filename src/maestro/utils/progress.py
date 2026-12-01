@@ -1,7 +1,7 @@
 # Progress reporting for analyze() (new file).
 #
 # analyze() calls `progress(stage_name)` when each stage starts and `progress("done")` at the end (it knows nothing about bars).
-# `Tracker` turns those calls into numbers for whoever shows them (gui/server.py for the progress bar of the start page,
+# `Tracker` turns those calls into numbers for whoever shows them (app/controller.py and the progress screen,
 # scripts/analyze.py for the terminal): the fraction of the whole job at which the stage starts and ends (stage weights, estimated
 # from typical runs: the body-movement stage "pose" is the longest because VioPose runs for minutes, while the audio stages run
 # alongside it) and a label for the user. A stage's own progress is not known, so the consumer eases the bar from the start towards

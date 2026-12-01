@@ -105,7 +105,7 @@ if ($NoGpu) {
 }
 
 if ($LocalModel) {
-    # Ollama runs the small local model for the written feedback (then choose "Local model" in the GUI and download one there)
+    # Ollama runs the small local model for the written feedback (then open Settings in the app and download a model there)
     if (Get-Command ollama -ErrorAction SilentlyContinue) { Write-Host "Ollama already installed." }
     else { winget install --id Ollama.Ollama -e --accept-source-agreements --accept-package-agreements }
 }

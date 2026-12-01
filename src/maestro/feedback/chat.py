@@ -3,7 +3,7 @@
 # After the written feedback (generator.py) the student can ask follow-up questions ("why is my intonation sharp in bar 12?", "what should
 # I practise first?"). Each question is sent with the system prompt below, the same digest of numbers that the feedback was written from
 # (and the feedback itself) and the earlier turns, so the model answers about this recording and cannot see anything else of it. The turns are
-# kept by gui/server.py per analysis. The model's answers are plain text (shown as text only by the page).
+# kept by app/controller.py per report. The model's answers are plain text (shown as text only by the app).
 import json
 
 from maestro.feedback import generator, ollama, prompts

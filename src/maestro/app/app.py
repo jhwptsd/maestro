@@ -216,7 +216,7 @@ def is_desktop(page):
 
 
 def desktop_window(page):
-    """The window of the installed desktop app: title, size and a minimum (no effect on a phone or in a browser)."""
+    """The window of the installed desktop app: title, size and a minimum (no effect on a phone)."""
     if is_desktop(page):
         page.window.width, page.window.height = DESKTOP_SIZE
         page.window.min_width, page.window.min_height = DESKTOP_MIN
