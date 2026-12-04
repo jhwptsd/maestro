@@ -17,6 +17,7 @@
 import numpy as np
 from scipy.signal import istft, stft
 
+from maestro.utils import remote
 from maestro.utils.audio_math import cents_between
 
 NPERSEG, HOP = 4096, 1024         # STFT: 186 ms windows every 46 ms at 22.05 kHz (5.4 Hz bins resolve a violin's partials)
@@ -27,7 +28,11 @@ MIN_GAP_S = 0.3                   # shorter absences are not reported as gaps
 
 
 def preseparate(y, sr):
-    """The 'other' stem of Demucs (no drums, bass or vocals) as mono at `sr`; None when demucs is not installed."""
+    """The 'other' stem of Demucs (no drums, bass or vocals) as mono at `sr`: from a free hosted Space when reachable, else a local
+    demucs install; None when neither is available."""
+    remote_stem = remote.demucs_other(y, sr)
+    if remote_stem is not None:
+        return remote_stem
     try:
         from demucs.apply import apply_model              # (first: without demucs nothing heavy gets imported)
         from demucs.pretrained import get_model

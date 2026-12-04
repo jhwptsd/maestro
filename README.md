@@ -158,7 +158,7 @@ file) on the app's home screen (step 3), or give it with `analyze.py ... --refer
 2. **Clip** (`process.py`): the recording is aligned with the score and cut, audio and video, to **the bars you played** (plus a short lead-in and tail),
    so only that part is processed. A recording that does not contain those bars is refused with a message (the rest of your analysis is unaffected).
 3. **Isolate** (`isolate.py`): score-informed harmonic masking keeps the soloist's pitch and its partials (the score and the alignment say what the
-   soloist plays when) and drops accompaniment and noise; `--separate` runs [Demucs](https://github.com/facebookresearch/demucs) first (`pip install demucs`)
+   soloist plays when) and drops accompaniment and noise; `--separate` runs Demucs first: on a free public Hugging Face Space (`utils/remote.py`; no key, no install, slow, uploads the reference audio; `MAESTRO_REMOTE=0` disables it), else a local `pip install demucs`
    to remove drums, bass and vocals. Where the soloist cannot be heard although the score says they play, the stretch is a **gap**, not a measurement.
    Limit: an orchestra note on the soloist's own partials cannot be separated, and the first pass assumes the soloist is the loudest voice.
 4. **Video gaps** (`gaps.py`): the pose of the clip comes from VioPose as for you (or `--reference-pose pose.json`). Camera cuts (ffmpeg's scene detector),

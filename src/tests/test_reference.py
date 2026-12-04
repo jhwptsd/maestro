@@ -88,8 +88,24 @@ class Isolation(unittest.TestCase):
         self.assertEqual(isolate.guide_f0(times, f0, [], [{"score_idx": 0, "perf_idx": None}], [{"hz": 440.0}]).max(), 0.0)
 
     def test_demucs_is_optional(self):
-        with mock.patch.dict("sys.modules", {"demucs": None, "demucs.apply": None, "demucs.pretrained": None}):
+        with mock.patch.dict("sys.modules", {"demucs": None, "demucs.apply": None, "demucs.pretrained": None}), \
+                mock.patch.dict("os.environ", {"MAESTRO_REMOTE": "0"}):
             self.assertIsNone(isolate.preseparate(synth([(69, 0.2, 1.0)]), SR))
+
+    def test_hosted_demucs_is_used_first_and_failure_falls_back(self):
+        import io, json
+        from scipy.io import wavfile
+        from maestro.utils import remote
+        y = synth([(69, 0.2, 1.0)])
+        wav = io.BytesIO()
+        wavfile.write(wav, SR, (y * 20000).astype("<i2"))
+        replies = [json.dumps({"data": [{}, {}, {}, {"name": "/tmp/other.wav"}]}).encode(), wav.getvalue()]
+        with mock.patch.object(remote, "_fetch", side_effect=replies):
+            stem = isolate.preseparate(y, SR)
+        self.assertEqual(len(stem), len(y))
+        with mock.patch.object(remote, "_fetch", side_effect=OSError), \
+                mock.patch.dict("sys.modules", {"demucs": None, "demucs.apply": None, "demucs.pretrained": None}):
+            self.assertIsNone(isolate.preseparate(y, SR))
 
 
 class CameraGaps(unittest.TestCase):
