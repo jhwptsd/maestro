@@ -8,6 +8,7 @@ class Performance:
     
     def __init__(self):
         self.video  = None          # path of the common-format video (preprocessing/video.py), or None
+        self.instrument = "violin"  # which instrument is played (maestro/instruments.py): sets the pitch range, tolerances and the teacher's words
         self.audio_source = None    # path of the original upload that audio is extracted from
         self.audio  = None
         self.score  = None

@@ -149,7 +149,7 @@ def denoise_score(score, min_midi=SCORE_DEFAULTS["min_midi"], max_midi=SCORE_DEF
                   min_duration=SCORE_DEFAULTS["min_duration"], snap=SCORE_DEFAULTS["snap"]):
     """Clean OMR/MIDI artefacts from a Score -> (new Score, report of how many notes were touched).
 
-    min_midi/max_midi: violin range (lower it for scordatura); notes outside are OMR misreads and dropped.
+    min_midi/max_midi: the instrument's range (default the violin's; lower it for scordatura); notes outside are OMR misreads and dropped.
     min_duration: seconds below which a note is a glitch; snap: onsets closer than this (seconds) are the
     same moment (MIDI jitter) and are set equal, so a double stop stays one event.
     """

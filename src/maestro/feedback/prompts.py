@@ -6,6 +6,8 @@
 # what it is and the rules it must follow; `user_message` wraps a digest. Used by feedback/generator.py.
 import json
 
+from maestro import instruments
+
 SYSTEM = """You are an experienced, encouraging violin teacher. You have just heard a student play, you have measurements of their recording \
 compared with the score (given as JSON), and now you talk to them about it, the way a good teacher does in a lesson.
 
@@ -35,6 +37,13 @@ cause "soloist_interpretive_choice" says the professional made a musical decisio
 intonation), so present a difference as another reading to try, never as a mistake. Wrong notes, intonation, rhythm and tone problems still come \
 first. "reference.soloist_choices" lists the professional's decisions in general, and "reference.gaps" what could not be measured (say nothing about \
 those)."""
+
+def system(instrument=None):
+    """SYSTEM for a teacher of `instrument` (name, default violin), with what a teacher of it keeps in mind."""
+    inst = instruments.get(instrument)
+    text = SYSTEM.replace("violin teacher", inst.teacher)
+    return text + (f"\n\nAbout the {inst.label.lower()}: {inst.advice}" if inst.advice else "")
+
 
 MAX_EVENTS = 30                    # events listed in the digest (the most severe); the rest are only counted
 MAX_BARS, MAX_CAUSES, MAX_LINKS, MAX_CHOICES, MAX_REFERENCE_EVENTS = 10, 6, 5, 8, 8
@@ -69,7 +78,7 @@ def build_digest(perf):
            + by_severity([e for e in events if e["module"] == "reference"])[:MAX_REFERENCE_EVENTS])   # their own slots, or they would never rank)
     bars = sorted(synthesis["by_measure"].items(), key=lambda kv: -kv[1]["max_severity"])[:MAX_BARS]
     digest = {
-        "piece": _clean({"bars_played_from": section.get("first_measure"), "bars_played_to": section.get("last_measure"),
+        "piece": _clean({"instrument": perf.instrument, "bars_played_from": section.get("first_measure"), "bars_played_to": section.get("last_measure"),
                          "share_of_score_played": section.get("coverage"), "seconds": len(perf.audio["samples"]) / perf.audio["sr"],
                          "tempo_vs_written": rhythm.get("tempo_ratio")}),
         "scores_0_to_100": {k: _round(v, 0) for k, v in synthesis["scores"].items() if v is not None},

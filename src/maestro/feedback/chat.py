@@ -6,6 +6,7 @@
 # kept by app/controller.py per report. The model's answers are plain text (shown as text only by the app).
 import json
 
+from maestro import instruments
 from maestro.feedback import generator, ollama, prompts
 
 MAX_QUESTION = 1000                # characters of one question
@@ -32,8 +33,10 @@ changes that are not in the measurements.
 
 
 def system_prompt(digest, feedback=None, follow_up=None):
-    """CHAT_SYSTEM + the measurements (of the latest take) + the feedback already given (on the first) + how the latest take compares with the one before."""
-    text = CHAT_SYSTEM + "\n\nMeasurements" + (" of the latest take" if follow_up else "") + ":\n" + json.dumps(digest, separators=(",", ":"), ensure_ascii=False)
+    """CHAT_SYSTEM (for the digest's instrument) + the measurements (of the latest take) + the feedback already given (on the first) + how the latest take compares with the one before."""
+    inst = instruments.get(digest.get("piece", {}).get("instrument"))
+    text = CHAT_SYSTEM.replace("violin", inst.label.lower()) + (f"\n\nAbout the {inst.label.lower()}: {inst.advice}" if inst.advice else "")
+    text += "\n\nMeasurements" + (" of the latest take" if follow_up else "") + ":\n" + json.dumps(digest, separators=(",", ":"), ensure_ascii=False)
     if follow_up:
         text += "\n\nHow the latest take compares with the take before:\n" + json.dumps(follow_up, separators=(",", ":"), ensure_ascii=False)
     if feedback:

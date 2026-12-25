@@ -19,8 +19,6 @@ LEVELS = {"ppp": 0, "pp": 1, "p": 2, "mp": 3, "mf": 4, "f": 5, "ff": 6, "fff": 7
 MIN_DB_PER_LEVEL = 2.0           # a player whose dynamic marks sound less than this far apart per step plays flat
 HAIRPIN_MIN_DB = 1.0             # a crescendo / diminuendo should change the loudness at least this much
 SUSTAINED_S = 0.6                # notes at least this long are expected to carry vibrato
-VIBRATO_RATE_HZ = (4.5, 8.0)     # comfortable violin vibrato rates
-VIBRATO_EXTENT_CENTS = (12, 45)  # half peak-to-peak
 STACCATO_RATIO, LEGATO_RATIO = 0.6, 0.85     # sounding length / gap to the next onset
 NEURAL_BAD = 0.35                # p(expressive) below this marks a window as mechanical
 
@@ -93,8 +91,14 @@ def _dynamics(ctx, tones):
 
 
 def _vibrato(ctx, notes):
-    """Vibrato events on sustained notes, and the vibrato summary."""
-    stats = [(i, note_vibrato(ctx.frame_times, ctx.f0, ctx.notes[p]["onset"], ctx.notes[p].get("offset", ctx.notes[p]["onset"])))
+    """Vibrato events on sustained notes, and the vibrato summary. The comfortable rate and width are the instrument's (instruments.py); an instrument that
+    is not expected to use vibrato (the bass) is not assessed on it."""
+    rate = ctx.instrument.vibrato_rate
+    if rate is None:
+        return [], {"sustained_notes": 0}
+    VIBRATO_RATE_HZ, VIBRATO_EXTENT_CENTS = rate, ctx.instrument.vibrato_extent
+    band = (rate[0] - 0.5, rate[1] + 1.0)                    # the search band around the comfortable rates
+    stats = [(i, note_vibrato(ctx.frame_times, ctx.f0, ctx.notes[p]["onset"], ctx.notes[p].get("offset", ctx.notes[p]["onset"]), band))
              for i, p in ctx.matches if ctx.notes[p].get("offset", 0) - ctx.notes[p]["onset"] >= SUSTAINED_S]
     if not stats:
         return [], {"sustained_notes": 0}

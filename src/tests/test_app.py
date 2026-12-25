@@ -389,6 +389,20 @@ class AppActions(WithApp):
         self.assertEqual(self.controller.pieces, [])
         self.assertTrue(self.controller.ready)
 
+    def test_the_instrument_is_chosen_on_the_new_piece_screen_and_kept_with_the_piece(self):
+        page, app = self.make()
+        self.assertTrue({"Violin", "Viola", "Cello", "Double bass"} <= set(w.texts(home.build(app))))
+        chip = next(c for c in w.walk(home.build(app)) if isinstance(c, ft.Container) and "Cello" in w.texts(c) and c.on_click)
+        chip.on_click(None)                                                                      # choosing it
+        self.assertEqual(self.controller.instrument, "cello")
+        take, score = files(self.d)
+        self.controller.set_video(take)
+        self.controller.set_score(score)
+        piece = self.controller.analyze(lambda info: None)
+        self.assertEqual(piece.instrument, "cello")
+        self.assertEqual(piece.report.takes[0].digest["piece"]["instrument"], "cello")           # the teacher is told
+        self.assertEqual(Controller(self.controller.storage).pieces[0].instrument, "cello")      # and it survives a restart
+
     def test_a_new_take_is_analysed_added_and_answered(self):
         page, app = self.make()
         take, score = files(self.d)

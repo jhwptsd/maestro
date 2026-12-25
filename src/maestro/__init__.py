@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
+from maestro import instruments
 from maestro.alignment.align_audio_score import align_audio_score
 from maestro.alignment.correspondence import check_correspondence, played_section
 from maestro.assessment.events import Context, unavailable
@@ -103,7 +104,7 @@ def _write_audio(perf, directory):
 
 def analyze(video_path, score_path, out_dir=None, denoise=True,
             pitch_backend=DEFAULT_PITCH_BACKEND, pitch_options=None, pose_file=None, neural=None, visual_audio=True, progress=None,
-            reference=None, reference_options=None):
+            reference=None, reference_options=None, instrument="violin"):
     """Analyze a performance against a score and return the filled Performance.
 
     video_path: any video or audio file ffmpeg reads; score_path: MusicXML, .mxl, MIDI, PDF or image.
@@ -117,6 +118,8 @@ def analyze(video_path, score_path, out_dir=None, denoise=True,
     The movement analysis needs VioPose (installed by the project setup); it runs automatically and its pose is saved as
     work/pose.json. pose_file (a saved pose.json) skips VioPose. The pose is estimated in the background while the audio
     is analysed (and cancelled if the analysis fails); perf.timings has the seconds per stage.
+    instrument: "violin" (default), "viola", "cello" or "bass" (instruments.py): the pitch search range, the part and range read from the score, the
+    vibrato and timing tolerances and the teacher's words. Fixed for the whole analysis (also for the reference recording).
     visual_audio (default True): the visual models use the audio where they can (VioPose's audio model, visual-pitch
     calibration against the heard notes); False keeps the visual analysis audio-free.
 
@@ -138,6 +141,8 @@ def analyze(video_path, score_path, out_dir=None, denoise=True,
     work = Path(out_dir) if out_dir else Path(tempfile.mkdtemp(prefix="maestro_"))
     work.mkdir(parents=True, exist_ok=True)
     perf = Performance()
+    perf.instrument = inst = instruments.get(instrument).name
+    pitch_options = _pitch_options(inst, pitch_options)
     step = progress or (lambda stage: None)
     with _timed(perf, "preprocess"):
         # Only the audio and the score are needed for the audio analysis, so the slow video re-encode (ffmpeg, its own process) runs in the background
@@ -147,7 +152,7 @@ def analyze(video_path, score_path, out_dir=None, denoise=True,
         step("audio")
         preprocess_audio(perf, denoise=denoise)
         step("score")
-        preprocess_score(perf, score_path, work, denoise)
+        preprocess_score(perf, score_path, work, denoise, inst)
 
     # The pose (VioPose, minutes of CPU) does not depend on the audio analysis, so it runs in the background while the audio,
     # score and alignment are analysed, and is cancelled if the analysis fails (e.g. wrong score) so that nothing keeps running.
@@ -172,6 +177,20 @@ def analyze(video_path, score_path, out_dir=None, denoise=True,
         score_to_svg(perf.score, perf.assessment["intonation"], work / "score.svg")
     step("done")
     return perf
+
+
+def _pitch_options(instrument, options):
+    """The pitch search limits of `instrument` (and a frame long enough for its lowest note: at least four periods) beneath what the caller asked for."""
+    inst = instruments.get(instrument)
+    out = {}
+    if inst.fmin:
+        out["fmin"] = inst.fmin
+        frame = 1 << (int(4 * 22050 / inst.fmin) - 1).bit_length()          # next power of two (the analysis runs at 22.05 kHz)
+        if frame > 1024:
+            out["frame_length"] = frame
+    if inst.fmax:
+        out["fmax"] = inst.fmax
+    return {**out, **(options or {})}
 
 
 def _process_reference(perf, reference, work, pitch_backend, pitch_options, step, options):
@@ -225,7 +244,7 @@ def _analyze_audio_and_assess(perf, work, pose_file, visual_audio, pitch_backend
         try:
             backend = load_backend(neural)
             if backend:
-                perf.assessment["neural"] = analyze_windows(y, sr, backend)
+                perf.assessment["neural"] = analyze_windows(y, sr, backend, instrument=perf.instrument)
         except NeuralUnavailable as e:
             perf.assessment["neural"] = {"error": str(e)}
     if reference:                                        # after the student's own analysis (it needs the bars played and the movement), before assess

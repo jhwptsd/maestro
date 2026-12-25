@@ -12,7 +12,7 @@ import time
 import uuid
 from pathlib import Path
 
-from maestro import analyze
+from maestro import analyze, instruments
 from maestro.feedback import chat, generator, ollama, prompts, settings
 from maestro.app.report_data import media_source, report_data
 from maestro.utils import capabilities
@@ -84,14 +84,14 @@ class Report:
 class Piece:
     """A score being worked on, with its report. `reference` is the professional recording it was compared with, if any."""
 
-    def __init__(self, title, score, reference, report, id=None, created=None):
+    def __init__(self, title, score, reference, report, id=None, created=None, instrument="violin"):
         self.id, self.created = id or uuid.uuid4().hex[:10], created or time.time()
-        self.title, self.score, self.reference, self.report = title, score, reference, report
+        self.title, self.score, self.reference, self.report, self.instrument = title, score, reference, report, instrument
         self.analyzing, self.progress = False, None               # while its first take is being analysed (not saved): `progress` is the screen showing how far it is
 
     def to_dict(self):
         r = self.report
-        return {"id": self.id, "created": self.created, "title": self.title, "score": self.score, "reference": self.reference,
+        return {"id": self.id, "created": self.created, "title": self.title, "score": self.score, "reference": self.reference, "instrument": self.instrument,
                 "report": {"index": r.index, "feedback": r.feedback, "takes": [vars(t) for t in r.takes]}}
 
     @classmethod
@@ -99,7 +99,7 @@ class Piece:
         report = Report()
         report.index, report.feedback = d["report"]["index"], d["report"]["feedback"]
         report.takes = [Take(**t) for t in d["report"]["takes"]]
-        return cls(d["title"], d["score"], d["reference"], report, d["id"], d["created"])
+        return cls(d["title"], d["score"], d["reference"], report, d["id"], d["created"], d.get("instrument", "violin"))
 
 
 def title_of(score_path):
@@ -112,6 +112,7 @@ class Controller:
     def __init__(self, storage=None):
         self.storage = Path(storage) if storage else settings.config_dir() / "pieces"
         self.storage.mkdir(parents=True, exist_ok=True)
+        self.instrument = instruments.DEFAULT                    # what the next piece is played on
         self.video = self.score = self.reference = None          # the files chosen or recorded for the next analysis (the reference is an optional professional recording)
         self.pieces, self.piece = self._load(), None             # all pieces, newest first; the one on screen
 
@@ -159,6 +160,9 @@ class Controller:
     def set_score(self, path):
         self.score = str(path) if path else None
 
+    def set_instrument(self, name):
+        self.instrument = instruments.get(name).name
+
     def set_reference(self, path):
         self.reference = str(path) if path else None
 
@@ -172,7 +176,7 @@ class Controller:
         recording)."""
         if not self.ready:
             raise InputError("Choose a recording and a score first.")
-        piece = Piece(title_of(self.score), self.score, self.reference, Report())
+        piece = Piece(title_of(self.score), self.score, self.reference, Report(), instrument=self.instrument)
         piece.analyzing = True
         recording, self.video, self.score, self.reference = self.video, None, None, None
         self.pieces.insert(0, piece)
@@ -182,7 +186,7 @@ class Controller:
         """Analyse `recording` as the first take of a piece from begin_piece (blocks), then keep it. If that fails the piece is dropped again and the chosen files are put
         back in the form, so nothing is lost; the error (InputError for unusable files, with a message for the user) is raised."""
         try:
-            piece.report = Report(*self._analyze(recording, piece.score, self.storage / piece.id / "take1", on_progress, piece.reference))
+            piece.report = Report(*self._analyze(recording, piece.score, self.storage / piece.id / "take1", on_progress, piece.reference, piece.instrument))
         except BaseException:
             self.pieces.remove(piece)
             self.video, self.score, self.reference = recording, piece.score, piece.reference
@@ -205,7 +209,7 @@ class Controller:
         piece = self.piece
         report = piece.report
         work = self.storage / piece.id / f"take{len(report.takes) + 1}"
-        take = Take(*self._analyze(path, piece.score, work, on_progress), f"Take {len(report.takes) + 1}")
+        take = Take(*self._analyze(path, piece.score, work, on_progress, instrument=piece.instrument), f"Take {len(report.takes) + 1}")
         take.follow_up = compare_takes(report.takes[-1].data, take.data)
         before, after = take.follow_up["scores"]["before"], take.follow_up["scores"]["after"]
         take.changes = [[m, before[m], after[m]] for m in after if m in before and m != "overall"]
@@ -214,11 +218,11 @@ class Controller:
         self._save(piece)
         return take
 
-    def _analyze(self, recording, score, work, on_progress, reference=None):
+    def _analyze(self, recording, score, work, on_progress, reference=None, instrument="violin"):
         """Analyse one recording against a score -> (data, digest, media path, kind), with progress (the reference stage only when there is one)."""
         shutil.rmtree(work, ignore_errors=True)
         tracker = Tracker(lambda info: info["stage"] != "done" and on_progress(info), skip=("neural",) if reference else ("neural", "reference"))     # (analyze's own "done" comes before the report is built)
-        perf = analyze(recording, score, work, pitch_backend=capabilities.pitch_backend(), progress=tracker, reference=reference)
+        perf = analyze(recording, score, work, pitch_backend=capabilities.pitch_backend(), progress=tracker, reference=reference, instrument=instrument)
         tracker("report")
         media, kind = media_source(perf)
         digest = prompts.build_digest(perf)

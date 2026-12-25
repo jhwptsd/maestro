@@ -127,7 +127,7 @@ def assess_rhythm(score_notes, perf_notes, alignment, wrong_note_semitones=1.0, 
     events = []
     for k, (si, pi, _, onset) in enumerate(pairs):
         gap = ctx.local_ioi(pi)
-        tolerance = float(np.clip(TOL_FRACTION * gap, TOL_MIN_S, TOL_MAX_S))      # tighter in slow music, 70 ms floor in fast
+        tolerance = float(np.clip(TOL_FRACTION * gap, TOL_MIN_S, TOL_MAX_S)) * ctx.instrument.slowness   # tighter in slow music, 70 ms floor in fast; looser on slow-speaking instruments
         if abs(err[k]) > tolerance:
             causes = _causes(k, err, items, score_notes, ctx, pi)
             if abs(err[k]) > MISALIGNED_FRACTION * gap:

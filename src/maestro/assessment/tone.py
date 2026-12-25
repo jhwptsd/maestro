@@ -55,7 +55,7 @@ def assess_tone(score_notes, perf_notes, alignment, ctx=None):
     mad_bright = _mad([t["brightness"] for t in tones.values()])
     att = np.array([t["attack_s"] for t in tones.values()])
     stab = np.array([t["dynamic_stability"] for t in tones.values()])
-    slow_limit = max(ATTACK_SLOW_S, float(np.median(att) + OUTLIER_MADS * _mad(att)))        # relative to this player
+    slow_limit = max(ATTACK_SLOW_S * ctx.instrument.slowness, float(np.median(att) + OUTLIER_MADS * _mad(att)))        # relative to this player
     unsteady_limit = min(STABILITY_FLOOR, float(np.median(stab) - OUTLIER_MADS * max(_mad(stab), 0.05)))
     events = []
     for i, t in tones.items():

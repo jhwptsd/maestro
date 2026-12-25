@@ -15,6 +15,8 @@
 # neural results) that the modules share for locating events and finding causes, so each module takes the same input.
 import numpy as np
 
+from maestro import instruments
+
 
 def jsonable(x):
     """Recursively turn numpy scalars/arrays into plain Python so json.dumps accepts the result."""
@@ -68,6 +70,7 @@ class Context:
     """Read-only view of a Performance for the assessment modules. Build once: Context(perf)."""
 
     def __init__(self, perf):
+        self.instrument = instruments.get(perf.instrument)      # whose tolerances the modules apply
         self.score = perf.score_features or []
         feats = perf.audio_features or {}
         self.notes = feats.get("notes", [])

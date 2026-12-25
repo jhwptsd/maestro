@@ -17,14 +17,16 @@
 # object with `p_first(audio_windows, sr, prompts) -> list of floats`.
 import numpy as np
 
+from maestro import instruments
+
 MODEL = "laion/clap-htsat-unfused"
 CLAP_SR = 48000                                   # what the model was trained on
 WINDOW_S, HOP_S = 6.0, 3.0
-PROMPTS = {                                       # (good description, bad description)
-    "tone": ("a warm, smooth, resonant violin tone", "a harsh, scratchy, thin violin tone"),
-    "expression": ("an expressive, musical violin performance with dynamic shaping and vibrato",
-                   "a flat, mechanical, lifeless violin performance"),
-}
+def prompts(instrument):
+    """(good description, bad description) per judgement, naming the instrument."""
+    name = instruments.get(instrument).sound
+    return {"tone": (f"a warm, smooth, resonant {name} tone", f"a harsh, scratchy, thin {name} tone"),
+            "expression": (f"an expressive, musical {name} performance with dynamic shaping and vibrato", f"a flat, mechanical, lifeless {name} performance")}
 
 
 class NeuralUnavailable(RuntimeError):
@@ -70,14 +72,14 @@ def window_spans(duration, window=WINDOW_S, hop=HOP_S):
     return spans
 
 
-def analyze_windows(y, sr, backend, window=WINDOW_S, hop=HOP_S):
-    """Score every window of the performance for tone and expression -> the assessment["neural"] dict."""
+def analyze_windows(y, sr, backend, window=WINDOW_S, hop=HOP_S, instrument="violin"):
+    """Score every window of the performance for tone and expression -> the assessment["neural"] dict. `instrument` names the instrument in the prompts."""
     spans = window_spans(len(y) / sr, window, hop)
     chunks = [y[int(a * sr):int(b * sr)] for a, b in spans]
     out = {"model": getattr(backend, "name", type(backend).__name__)}
-    for aspect, prompts in PROMPTS.items():
+    for aspect, texts in prompts(instrument).items():
         out[aspect] = [{"start": a, "end": b, "p_good": float(p)}
-                       for (a, b), p in zip(spans, backend.p_first(chunks, sr, prompts))]
+                       for (a, b), p in zip(spans, backend.p_first(chunks, sr, texts))]
     return out
 
 

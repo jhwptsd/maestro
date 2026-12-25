@@ -45,7 +45,7 @@ def resolve(model=None):
 def feedback_from_digest(digest, model=None):
     """Ask the local model for feedback on a digest -> the feedback dict. If the model is not installed another one is used (noted in
     "warnings"). Raises ollama.LLMError (readable message) if Ollama is not running or the call fails."""
-    reply, used, note = ollama.complete_with_fallback(resolve(model), prompts.SYSTEM,
+    reply, used, note = ollama.complete_with_fallback(resolve(model), prompts.system(digest.get("piece", {}).get("instrument")),
                                                       [{"role": "user", "content": prompts.user_message(prompts.compact(digest))}], MAX_TOKENS)
     text = reply["text"].strip()
     return {"model": used, "text": text, "warnings": check_bars(text, digest) + ([note] if note else []), "usage": reply["usage"]}

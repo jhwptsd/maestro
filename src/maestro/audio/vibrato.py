@@ -3,7 +3,7 @@
 # Operates on the frame pitch (Hz per frame, 0 = unvoiced) that audio/features.py stores in
 # Performance.audio_features["frames"] ("time", "estimated_pitch"). Called per aligned note by
 # assessment/expression.py (is the vibrato even, wide enough, present on long notes?).
-# Violin vibrato is a roughly sinusoidal pitch oscillation of about 4.5-8 Hz and +-10-35 cents around the note's
+# String-instrument vibrato (the violin's is the model here) is a roughly sinusoidal pitch oscillation of about 4.5-8 Hz and +-10-35 cents around the note's
 # centre pitch; it is measured, never removed (preprocessing/denoise.py is built to leave it intact).
 import numpy as np
 
@@ -12,12 +12,12 @@ MIN_EXTENT_CENTS = 8.0           # smaller oscillations are tracker jitter / nat
 MIN_SECONDS = 0.3                # shorter spans cannot show two vibrato cycles
 
 
-def note_vibrato(times, f0, start, end):
+def note_vibrato(times, f0, start, end, rate_range=RATE_RANGE_HZ):
     """Vibrato in the span [start, end] seconds of a frame pitch track.
 
     -> {"present": bool, "rate_hz", "extent_cents" (half peak-to-peak, mean over cycles), "regularity" (0-1: how much
     of the contour's variation is one steady oscillation)}; the three numbers are None when there is too little
-    voiced pitch to tell. `present` needs a rate in RATE_RANGE_HZ and an extent of at least MIN_EXTENT_CENTS.
+    voiced pitch to tell. `rate_range`: the band searched for the rate (an instrument's own, see assess_expression). `present` needs a rate in it and an extent of at least MIN_EXTENT_CENTS.
     """
     times, f0 = np.asarray(times, float), np.asarray(f0, float)
     sel = (times >= start) & (times <= end) & (f0 > 0)
@@ -31,7 +31,7 @@ def note_vibrato(times, f0, start, end):
     cents = np.interp(grid, t, cents) * np.hanning(len(grid))
     spectrum = np.abs(np.fft.rfft(cents, 8 * len(grid))) ** 2
     freqs = np.fft.rfftfreq(8 * len(grid), dt)
-    band = (freqs >= RATE_RANGE_HZ[0]) & (freqs <= RATE_RANGE_HZ[1])
+    band = (freqs >= rate_range[0]) & (freqs <= rate_range[1])
     if not band.any() or spectrum[1:].sum() == 0:
         return {"present": False, "rate_hz": None, "extent_cents": None, "regularity": None}
     peak = np.argmax(np.where(band, spectrum, 0))
