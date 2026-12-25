@@ -3,11 +3,16 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
-from helpers import musicxml, synth, write_wav
+from helpers import SR, make_video, musicxml, synth, write_wav
+from minuet import minuet_musicxml, play_minuet
+from test_reference import with_orchestra
 
+import maestro
 from maestro import _pitch_options, analyze, instruments
+from maestro.utils.errors import PoseUnavailableError
 from maestro.feedback import chat, prompts
 from maestro.preprocessing.score import fit_octave
 from maestro.score.musicxml import parse_musicxml
@@ -122,6 +127,40 @@ class WholeAnalysis(unittest.TestCase):
             self.assertEqual(perf.preprocessing_report["score"]["out_of_range"], 0)
             self.assertEqual(perf.preprocessing_report["score"]["octave_shift"], 0)
             self.assertEqual(perf.score.notes[0].pitch, "C2")
+
+
+class Movement(unittest.TestCase):
+    """The body-movement analysis (VioPose) is for the violin and viola: for the cello and bass it is not run, for the student or the reference, and says why."""
+
+    def run_with_video(self, instrument):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(maestro, "estimate_pose", side_effect=PoseUnavailableError("fake")) as student, \
+                mock.patch("maestro.reference.process.estimate_pose", side_effect=PoseUnavailableError("fake")) as pro:
+            d = Path(tmp)
+            (d / "score.musicxml").write_text(minuet_musicxml(100))
+            mine, theirs = play_minuet(bars=slice(2, 5), bpm=100, jitter=0.01), with_orchestra(play_minuet(bpm=100, jitter=0.01, seed=3))
+            write_wav(d / "mine.wav", mine)
+            write_wav(d / "pro.wav", theirs)
+            make_video(d / "mine.mp4", d / "mine.wav", len(mine) / SR)
+            make_video(d / "pro.mp4", d / "pro.wav", len(theirs) / SR)
+            perf = analyze(d / "mine.mp4", d / "score.musicxml", d / "out", pitch_backend="yin", instrument=instrument, reference=d / "pro.mp4")
+            return perf, student.call_count, pro.call_count
+
+    def test_cello_and_bass_say_the_movement_analysis_is_not_available_and_do_not_run_it(self):
+        for name in ("cello", "bass"):
+            with self.subTest(name):
+                perf, student, pro = self.run_with_video(name)
+                self.assertEqual((student, pro), (0, 0))
+                status = perf.assessment["visual_status"]
+                self.assertFalse(status["available"])
+                self.assertIn(f"not available for the {instruments.get(name).label.lower()}", status["reason"])
+                self.assertIn("not available", perf.reference["visual_status"]["reason"])
+                self.assertIn("not available", " ".join(prompts.build_digest(perf)["limits"]))              # the teacher is told it was not assessed
+                self.assertIsNotNone(perf.video)                                                            # (the video is still converted: it is played in the app)
+                self.assertTrue(perf.assessment["intonation"]["available"] and perf.assessment["rhythm"]["available"])
+
+    def test_viola_still_runs_it(self):
+        perf, student, pro = self.run_with_video("viola")
+        self.assertEqual((student, pro), (1, 1))
 
 
 if __name__ == "__main__":

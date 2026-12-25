@@ -395,6 +395,7 @@ class AppActions(WithApp):
         chip = next(c for c in w.walk(home.build(app)) if isinstance(c, ft.Container) and "Cello" in w.texts(c) and c.on_click)
         chip.on_click(None)                                                                      # choosing it
         self.assertEqual(self.controller.instrument, "cello")
+        self.assertTrue(any("not available for the cello" in t for t in w.texts(home.build(app))))          # said before it is chosen to matter
         take, score = files(self.d)
         self.controller.set_video(take)
         self.controller.set_score(score)

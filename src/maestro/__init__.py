@@ -161,6 +161,8 @@ def analyze(video_path, score_path, out_dir=None, denoise=True,
     video_job = pool.submit(convert_video, perf, video_path, info, work, denoise)
 
     def pose_task():
+        if not instruments.get(inst).movement:
+            raise PoseUnavailableError(instruments.get(inst).no_movement)
         video_job.result()
         return _generate_pose(perf, pose_file, work, visual_audio, cancel)
 

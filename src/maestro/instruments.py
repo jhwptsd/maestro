@@ -22,10 +22,16 @@ class Instrument:
     slowness: float                        # how slowly its notes speak relative to the violin: scales the timing and attack tolerances
     part_words: Tuple[str, ...]            # words (lower case, whole words) that mark its part's name in a multi-part score
     advice: str = ""                       # what a teacher of it keeps in mind (added to the teacher's instructions)
+    movement: bool = True                  # whether the body-movement analysis (bowing, posture, left hand) is available for it
 
     @property
     def label(self):
         return {"violin": "Violin", "viola": "Viola", "cello": "Cello", "bass": "Double bass"}[self.name]
+
+    @property
+    def no_movement(self):
+        """Why there is no body-movement analysis for it (the pose model is trained on violin playing and its geometry assumes a violin held at the neck)."""
+        return f"the body-movement analysis is not available for the {self.label.lower()} yet"
 
     @property
     def teacher(self):
@@ -48,11 +54,11 @@ INSTRUMENTS = {i.name: i for i in (
     # cello: C2 G2 D3 A3. Notes speak more slowly, the vibrato is a little slower and wider.
     Instrument("cello", (36, 43, 50, 57), 34, 88, 60.0, 1500.0, (4.0, 7.0), (12, 50), 1.25, ("cello", "violoncello", "violoncelle", "violonchelo"),
                "It is held between the knees and the left hand uses wide finger spacing, extensions and thumb position high on the fingerboard. The big strings speak slowly, so a note can \
-sound late because of the bow's weight and speed at the start, not only the timing."),
+sound late because of the bow's weight and speed at the start, not only the timing.", movement=False),
     # double bass: E1 A1 D2 G2 (sounding; it is written an octave higher). Slowest to speak; vibrato is rare. CREPE's floor is 32.7 Hz (C1).
     Instrument("bass", (28, 33, 38, 43), 27, 79, 38.0, 800.0, None, (10, 50), 1.5, ("bass", "contrabass", "double bass", "kontrabass", "contrabajo", "contrebasse"),
                "The strings are long and thick and speak slowly, so late notes are often a matter of starting the bow early and with enough weight; shifts are large and the hand \
-must be set early. Vibrato is not expected and is not assessed. Low notes are heard against the room: do not over-read small pitch differences."),
+must be set early. Vibrato is not expected and is not assessed. Low notes are heard against the room: do not over-read small pitch differences.", movement=False),
 )}
 
 

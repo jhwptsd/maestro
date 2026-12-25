@@ -23,6 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
+from maestro import instruments
 from maestro.alignment.align_audio_score import align_audio_score
 from maestro.assessment.events import jsonable
 from maestro.audio.features import extract_features
@@ -119,6 +120,8 @@ def process_reference(perf, source, out_dir, measures=None, pitch_backend=DEFAUL
     if clip_video:
         cuts = gaps.scene_cuts(clip_video)
         try:
+            if not instruments.get(perf.instrument).movement:
+                raise PoseUnavailableError(instruments.get(perf.instrument).no_movement)
             pose = timed("pose", estimate_pose, clip_video, None, pose_file)
             video_gaps = gaps.find_gaps(pose, cuts)
             strokes = gaps.segment_motion(pose, video_gaps)["strokes"]
