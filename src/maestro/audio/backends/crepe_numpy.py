@@ -34,13 +34,15 @@ def frame_count(n_samples, hop):
     return 1 + n_samples // hop
 
 
-def frames(audio, hop, start=0, stop=None):
-    """Normalised network input for frames start..stop of `audio` (16 kHz mono): windows of 1024 samples every `hop`, the audio zero-padded by half a
-    window at both ends, each window mean-centred and divided by its (unbiased) standard deviation, at least 1e-10, exactly as torchcrepe does."""
+def frames(audio, hop, start=0, stop=None, index=None):
+    """Normalised network input for frames start..stop (or exactly the frames in `index`) of `audio` (16 kHz mono): windows of 1024 samples every `hop`, the
+    audio zero-padded by half a window at both ends, each window mean-centred and divided by its (unbiased) standard deviation, at least 1e-10, as torchcrepe does."""
     total = frame_count(len(audio), hop)
     stop = total if stop is None else min(stop, total)
     padded = np.pad(np.asarray(audio, np.float32), (WINDOW // 2, WINDOW // 2))
-    windows = sliding_window_view(padded, WINDOW)[::hop][start:stop].astype(np.float32)          # (frames, 1024), a copy
+    windows = sliding_window_view(padded, WINDOW)[::hop]
+    windows = windows[start:stop] if index is None else windows[index]
+    windows = windows.astype(np.float32)                                                        # (frames, 1024), a copy
     windows -= windows.mean(axis=1, keepdims=True)
     windows /= np.maximum(1e-10, windows.std(axis=1, ddof=1, keepdims=True))
     return windows
@@ -101,9 +103,25 @@ def decode(probabilities, lowest, highest):
     return bins, frequency, probs[np.arange(len(bins)), bins]
 
 
-def predict(audio, hop, fmin, fmax, network):
-    """(f0 Hz, periodicity) per CREPE frame of 16 kHz mono `audio`. `network(frames (N, 1024)) -> (N, 360)` runs the model (crepe_onnx.make_run)."""
+def active_frames(audio, hop, floor_db):
+    """Boolean mask over the CREPE frames: False where the window's RMS is more than `floor_db` below the loudest window (silence)."""
     total = frame_count(len(audio), hop)
-    out = np.concatenate([network(frames(audio, hop, i, i + CHUNK)) for i in range(0, total, CHUNK)])
+    padded = np.pad(np.asarray(audio, np.float64), (WINDOW // 2, WINDOW // 2))
+    c = np.concatenate([[0.0], np.cumsum(padded ** 2)])
+    starts = np.arange(total) * hop
+    rms = np.sqrt((c[starts + WINDOW] - c[starts]) / WINDOW)
+    return rms > rms.max() * 10.0 ** (-floor_db / 20.0)
+
+
+def predict(audio, hop, fmin, fmax, network, floor_db=None):
+    """(f0 Hz, periodicity) per CREPE frame of 16 kHz mono `audio`. `network(frames (N, 1024)) -> (N, 360)` runs the model (crepe_onnx.make_run).
+    floor_db: frames quieter than this below the loudest are not sent to the network (their output stays zero, a flat emission); this skips the
+    rests of a piece, and the caller discards those frames anyway."""
+    total = frame_count(len(audio), hop)
+    out = np.zeros((total, 360), np.float32)
+    keep = np.arange(total) if floor_db is None else np.flatnonzero(active_frames(audio, hop, floor_db))
+    for i in range(0, len(keep), CHUNK):
+        idx = keep[i:i + CHUNK]
+        out[idx] = network(frames(audio, hop, index=idx))
     _, f0, periodicity = decode(out, *bin_range(fmin, fmax))
     return f0, periodicity

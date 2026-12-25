@@ -78,7 +78,7 @@ def _torch_network(audio, rate, crepe_hop, fmin, fmax, model, batch_size, device
     return pitch[0].cpu().numpy().astype(float), periodicity[0].cpu().numpy().astype(float)
 
 
-def _run_network(y, sr, hop_length, fmin, fmax, model, batch_size, device):
+def _run_network(y, sr, hop_length, fmin, fmax, model, batch_size, device, floor_db=None):
     """Resample to 16 kHz and run CREPE -> (f0 Hz, periodicity) per CREPE frame, plus the CREPE hop in samples and the runtime that ran the network
     ("torch:cuda:0", "onnx:DmlExecutionProvider", "torch:cpu" ...).
 
@@ -97,7 +97,7 @@ def _run_network(y, sr, hop_length, fmin, fmax, model, batch_size, device):
     audio = np.clip(_resample(y, sr, rate) if sr != rate else y, -1.0, 1.0).astype(np.float32)
     if kind == "onnx":
         try:
-            f0, periodicity = crepe_numpy.predict(audio, crepe_hop, fmin, fmax, crepe_onnx.make_run(model, target))
+            f0, periodicity = crepe_numpy.predict(audio, crepe_hop, fmin, fmax, crepe_onnx.make_run(model, target), floor_db)
             return f0.astype(float), periodicity.astype(float), crepe_hop, f"onnx:{target}"
         except Exception as e:                  # missing model, provider problems, a failure mid-run: PyTorch on the CPU still works if it is installed
             warnings.warn(f"CREPE via ONNX Runtime ({target}) is unavailable ({type(e).__name__}: {e}); using PyTorch on the CPU")
@@ -123,7 +123,7 @@ def estimate(y, sr, frame_length=1024, hop_length=256, fmin=None, fmax=None,
         return PitchTrack(empty, empty, empty, "crepe")
 
     try:
-        f0, confidence, crepe_hop, runtime = _run_network(y, sr, hop_length, fmin, fmax, model, batch_size, device)
+        f0, confidence, crepe_hop, runtime = _run_network(y, sr, hop_length, fmin, fmax, model, batch_size, device, rms_floor_db)
     except ImportError as exc:
         raise ImportError("The default CREPE backend needs ONNX Runtime with the exported model, or PyTorch with torchcrepe. "
                           "Install it with: pip install -e '.[crepe]'.") from exc

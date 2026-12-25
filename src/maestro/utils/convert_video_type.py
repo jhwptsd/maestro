@@ -69,8 +69,10 @@ def to_common_video(path, out_dir=None, fps=30, max_height=720, filters=(), star
     # -2 keeps the aspect ratio with an even width; min() never upscales small videos
     vf = ",".join([f"fps={fps}", f"scale=-2:'min({max_height},ih)'", *filters, "format=yuv420p"])
     cut = (["-ss", f"{start:.3f}"] if start else []) + (["-to", f"{end:.3f}"] if end else [])     # before -i: fast, and exact when re-encoding
+    encoder = _video_encoder()
+    preset = ["-preset", "veryfast"] if encoder == "libx264" else []            # the file is for analysis and playback, not archiving: encode fast
     cmd = [tool("ffmpeg"), "-y", "-loglevel", "error", *cut, "-i", str(path), "-vf", vf,
-           "-c:v", _video_encoder(), "-c:a", "aac", "-movflags", "+faststart", str(out)]
+           "-c:v", encoder, *preset, "-c:a", "aac", "-movflags", "+faststart", str(out)]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         raise InputError(f"Could not convert {path.name}: {r.stderr.strip().splitlines()[-1] if r.stderr else 'ffmpeg failed'}")

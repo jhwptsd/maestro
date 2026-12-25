@@ -20,7 +20,7 @@ from maestro.audio.pitch import DEFAULT_PITCH_BACKEND, estimate_pitch
 from maestro.audio.transcription import transcribe
 from maestro.preprocessing.audio import preprocess_audio
 from maestro.preprocessing.score import preprocess_score
-from maestro.preprocessing.video import preprocess_video
+from maestro.preprocessing.video import convert_video, validate_video
 from maestro.reference.compare import compare_to_reference
 from maestro.reference.process import process_reference
 from maestro.score.symbolic_features import extract_symbolic_features
@@ -140,8 +140,10 @@ def analyze(video_path, score_path, out_dir=None, denoise=True,
     perf = Performance()
     step = progress or (lambda stage: None)
     with _timed(perf, "preprocess"):
+        # Only the audio and the score are needed for the audio analysis, so the slow video re-encode (ffmpeg, its own process) runs in the background
+        # beside it; the pose, the one stage that needs the converted video, waits for it. Validation stays up front so that bad input fails early.
         step("video")
-        preprocess_video(perf, video_path, work, denoise)
+        info = validate_video(perf, video_path)
         step("audio")
         preprocess_audio(perf, denoise=denoise)
         step("score")
@@ -150,10 +152,17 @@ def analyze(video_path, score_path, out_dir=None, denoise=True,
     # The pose (VioPose, minutes of CPU) does not depend on the audio analysis, so it runs in the background while the audio,
     # score and alignment are analysed, and is cancelled if the analysis fails (e.g. wrong score) so that nothing keeps running.
     cancel = threading.Event()
-    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pose")
-    pose_job = pool.submit(_generate_pose, perf, pose_file, work, visual_audio, cancel)
+    pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="video")
+    video_job = pool.submit(convert_video, perf, video_path, info, work, denoise)
+
+    def pose_task():
+        video_job.result()
+        return _generate_pose(perf, pose_file, work, visual_audio, cancel)
+
+    pose_job = pool.submit(pose_task)
     try:
         _analyze_audio_and_assess(perf, work, pose_file, visual_audio, pitch_backend, pitch_options, neural, pose_job, step, reference, reference_options or {})
+        video_job.result()                               # (the report needs perf.video even when the pose is skipped)
     except BaseException:
         cancel.set()
         raise

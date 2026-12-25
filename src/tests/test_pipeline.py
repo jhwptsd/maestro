@@ -74,9 +74,9 @@ class Concurrency(unittest.TestCase):
             d = Path(tmp)
             self.files(d)
             perf = analyze(d / "v.mp4", d / "s.musicxml", pitch_backend="yin")
-        names = [e[0] for e in events]
-        self.assertEqual(names, ["pose started", "transcribe"])                        # the pose started first, did not block the audio
-        self.assertTrue(events[0][1].startswith("pose"))                                # ... in its own thread
+        threads = dict(events)
+        self.assertEqual(sorted(threads), ["pose started", "transcribe"])              # the pose did not block the audio
+        self.assertNotEqual(threads["pose started"], threads["transcribe"])            # ... it ran in its own thread (after the video conversion)
         self.assertFalse(perf.assessment["visual_status"]["available"])
         self.assertGreaterEqual(perf.timings["pose"], 1.0)
         for stage in ("preprocess", "pitch", "transcribe", "features", "align", "pose_wait", "visual", "assess"):

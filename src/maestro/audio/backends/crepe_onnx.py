@@ -9,7 +9,9 @@ The model is exported once per capacity ("tiny" / "full") to models/onnx/crepe-<
 the full model takes ~10 s and ~90 MB) with a FIXED batch of BATCH frames, which GPU providers handle best; inputs are padded
 to it. If the export, the session or a run fails, crepe.py falls back to PyTorch on the CPU with a warning.
 """
+import os
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -54,16 +56,19 @@ def export(capacity, path=None):
     return path
 
 
-def session(capacity, provider):
-    """An InferenceSession of the exported model on `provider` (CPUExecutionProvider as the fallback), cached."""
+def session(capacity, provider, copy=0):
+    """An InferenceSession of the exported model on `provider` (CPUExecutionProvider as the fallback), cached. `copy` numbers extra sessions of
+    the same model: CPU batches run in parallel, each in its own session (sharing one measured 35% slower: its threads contend on one allocator)."""
     import onnxruntime as ort
-    key = (capacity, provider)
+    key = (capacity, provider, copy)
     with _lock:
         if key not in _sessions:
             options = ort.SessionOptions()
             if provider != "CPUExecutionProvider":              # recommended for the DirectML provider, harmless for the rest
                 options.enable_mem_pattern = False
                 options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+            else:                                               # one thread per run: make_run runs one batch per core instead (scales better than
+                options.intra_op_num_threads = 1                # splitting each batch across cores: 1.5x faster on 4 cores)
             providers = [provider] + (["CPUExecutionProvider"] if provider != "CPUExecutionProvider" else [])
             _sessions[key] = ort.InferenceSession(str(export(capacity)), options, providers=providers)
         return _sessions[key]
@@ -72,17 +77,22 @@ def session(capacity, provider):
 def make_run(capacity, provider):
     """The network as a numpy function: run(frames (N, 1024) float32) -> probabilities (N, 360). No PyTorch is involved. Builds the session now so that a
     problem shows up before the audio is processed."""
-    sess = session(capacity, provider)
+    # CPU: batches run concurrently, one per core (ONNX Runtime releases the GIL); a GPU takes them in order
+    workers = (os.cpu_count() or 1) if provider == "CPUExecutionProvider" else 1
+    sessions = [session(capacity, provider, k) for k in range(workers)]
+
+    def one(job):
+        k, batch = job
+        if len(batch) < BATCH:                                    # pad the last batch to the exported shape
+            batch = np.concatenate([batch, np.zeros((BATCH - len(batch), FRAME), np.float32)])
+        return sessions[k % workers].run(None, {"frames": batch})[0]
 
     def run(frames):
         x = np.asarray(frames, dtype=np.float32)
-        out = np.empty((len(x), 360), dtype=np.float32)
-        for start in range(0, len(x), BATCH):
-            chunk = x[start:start + BATCH]
-            if len(chunk) < BATCH:                                # pad the last batch to the exported shape
-                chunk = np.concatenate([chunk, np.zeros((BATCH - len(chunk), FRAME), np.float32)])
-            out[start:start + BATCH] = sess.run(None, {"frames": chunk})[0][:len(x) - start]
-        return out
+        batches = [x[i:i + BATCH] for i in range(0, len(x), BATCH)]
+        with ThreadPoolExecutor(workers) as pool:
+            results = list(pool.map(one, enumerate(batches)))
+        return np.concatenate([r[:len(b)] for r, b in zip(results, batches)]) if results else np.empty((0, 360), np.float32)
 
     return run
 
