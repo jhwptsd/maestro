@@ -13,12 +13,14 @@ def model_card(app, state):
                                 spacing=8))
     rows = [w.muted(f"Using {state['model']}." if state["model"] else "No model downloaded yet: choose one below.", 13)]
     installed = {m["id"] for m in state["installed"]}
-    for m in state["suggested"]:
-        have, using = m["id"] in installed, m["id"] == state["model"]
+    # Every model found in Ollama comes first (whatever it is called), then the suggested ones that are not downloaded yet.
+    models = [(m["id"], m["label"], True) for m in state["installed"]] + [(m["id"], m["label"], False) for m in state["suggested"] if m["id"] not in installed]
+    for mid, label, have in models:
+        using = mid == state["model"]
         action = w.pill("In use", theme.GOOD) if using else w.pill("Use", theme.ACCENT) if have else w.pill("Download", theme.ACCENT)
-        rows.append(ft.Container(ft.Row([ft.Column([ft.Text(m["id"], weight=ft.FontWeight.W_500), w.muted(m["label"].split("(", 1)[-1].rstrip(")"), 11)], spacing=1, expand=True), action],
+        rows.append(ft.Container(ft.Row([ft.Column([ft.Text(mid, weight=ft.FontWeight.W_500), w.muted(label.split("(", 1)[-1].rstrip(")") if "(" in label else "Installed", 11)], spacing=1, expand=True), action],
                                         vertical_alignment=ft.CrossAxisAlignment.CENTER), padding=ft.Padding.symmetric(horizontal=12, vertical=8), border_radius=8, ink=True,
-                                 border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT), on_click=(lambda e, mid=m["id"], h=have: app.run(app.use_model if h else app.get_model, mid))))
+                                 border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT), on_click=(lambda e, mid=mid, h=have: app.run(app.use_model if h else app.get_model, mid))))
     return w.card(ft.Column([w.heading("Written feedback", 16)] + rows, spacing=8))
 
 

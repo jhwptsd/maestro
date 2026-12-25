@@ -26,6 +26,7 @@ class App:
         self.picker, self.recorder = ft.FilePicker(), far.AudioRecorder()
         page.services.extend([self.picker, self.recorder])
         self.report_view = None
+        self.shell, self.active = None, "new"                        # the row holding the sidebar and the screen; what the sidebar marks
 
     # ---- plumbing -----------------------------------------------------------------------------------------------------
     def run(self, action, *args):
@@ -38,8 +39,16 @@ class App:
             self.report_view.alive = False
             self.report_view = None
         self.page.controls.clear()
-        self.page.add(ft.SafeArea(ft.Row([sidebar.build(self, active), ft.Container(screen, expand=True)], spacing=0, expand=True), expand=True))
+        self.active = active
+        self.shell = ft.Row([sidebar.build(self, active), ft.Container(screen, expand=True)], spacing=0, expand=True)
+        self.page.add(ft.SafeArea(self.shell, expand=True))
         self.page.update()
+
+    def refresh_sidebar(self):
+        """Rebuild the list of pieces without touching the screen (a piece analysed in the background has finished, or failed)."""
+        if self.shell:
+            self.shell.controls[0] = sidebar.build(self, self.active)
+            self.page.update()
 
     def toast(self, message, error=False):
         self.page.show_dialog(ft.SnackBar(ft.Text(message, color="#ffffff"), bgcolor=theme.BAD if error else None, duration=6000 if error else 3000))
@@ -54,7 +63,10 @@ class App:
         self.home()
 
     def open_piece(self, piece_id):
-        if self.controller.open_piece(piece_id):
+        piece = self.controller.open_piece(piece_id)
+        if piece and piece.analyzing:                                 # still being analysed: show how far it is
+            self.show(piece.progress.control, piece.id)
+        elif piece:
             self.report()
 
     async def delete_piece(self, piece_id):
@@ -164,29 +176,37 @@ class App:
         await self.settings_screen()
 
     async def start_analysis(self):
-        """Run the analysis behind the progress screen, then show the report (or say what was wrong with the files and go back)."""
-        view = analyzing.Analyzing()
-        self.show(view.control)
-        running = True
+        """Analyse the chosen files as a new piece. It is listed in the sidebar at once and the analysis goes on in the background, so the user can look at settings
+        or other pieces meanwhile; when it is done the report opens if its progress is still on screen, else a note says it is ready."""
+        try:
+            piece, recording = self.controller.begin_piece()
+        except InputError as e:
+            return self.toast(str(e), error=True)
+        piece.progress = view = analyzing.Analyzing()
+        self.show(view.control, piece.id)
 
         async def ticker():
-            while running:
+            while piece.analyzing:
                 view.tick()
-                self.page.update()
+                if self.active == piece.id:                           # (only what is on screen needs drawing)
+                    self.page.update()
                 await asyncio.sleep(0.25)
         self.page.run_task(ticker)
         try:
-            await asyncio.to_thread(self.controller.analyze, view.update)
-        except (InputError, ToolMissingError) as e:
-            running = False
-            self.home()
-            return self.toast(str(e), error=True)
-        except Exception as e:                                    # a bug: say so briefly rather than leave the progress screen up
-            running = False
-            self.home()
-            return self.toast(f"Something went wrong: {e}", error=True)
-        running = False
-        self.report()
+            await asyncio.to_thread(self.controller.run_piece, piece, recording, view.update)
+        except Exception as e:                                        # unusable files (InputError, ToolMissingError) read well as they are; anything else is a bug: say so briefly
+            wrong = isinstance(e, (InputError, ToolMissingError))
+            if self.active == piece.id:
+                self.home()
+            else:
+                self.refresh_sidebar()
+            return self.toast(str(e) if wrong else f"Something went wrong: {e}", error=True)
+        if self.active == piece.id:
+            self.controller.piece = piece
+            self.report()
+        else:
+            self.refresh_sidebar()
+            self.toast(f"{piece.title} is ready.")
 
 
 WINDOW, WINDOW_MIN = (1000, 860), (720, 600)

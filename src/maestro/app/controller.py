@@ -87,6 +87,7 @@ class Piece:
     def __init__(self, title, score, reference, report, id=None, created=None):
         self.id, self.created = id or uuid.uuid4().hex[:10], created or time.time()
         self.title, self.score, self.reference, self.report = title, score, reference, report
+        self.analyzing, self.progress = False, None               # while its first take is being analysed (not saved): `progress` is the screen showing how far it is
 
     def to_dict(self):
         r = self.report
@@ -166,18 +167,36 @@ class Controller:
         return bool(self.video and self.score)
 
     # ---- analysis -----------------------------------------------------------------------------------------------------
-    def analyze(self, on_progress):
-        """Analyse the chosen recording against the chosen score -> the new Piece (also self.piece, first in `pieces`). on_progress({"stage", "label", "fraction",
-        "ceiling", ...}) is called as the stages go (utils/progress.Tracker). Raises InputError for unusable files (the message is for the user)."""
+    def begin_piece(self):
+        """Start a piece from the chosen files: it is listed at once (first in `pieces`, marked `analyzing`) and the form is emptied for the next one -> (the Piece, its
+        recording)."""
         if not self.ready:
             raise InputError("Choose a recording and a score first.")
         piece = Piece(title_of(self.score), self.score, self.reference, Report())
-        work = self.storage / piece.id / "take1"
-        piece.report = Report(*self._analyze(self.video, self.score, work, on_progress, self.reference))
+        piece.analyzing = True
+        recording, self.video, self.score, self.reference = self.video, None, None, None
         self.pieces.insert(0, piece)
-        self.piece = piece
-        self.video = self.score = self.reference = None
+        return piece, recording
+
+    def run_piece(self, piece, recording, on_progress):
+        """Analyse `recording` as the first take of a piece from begin_piece (blocks), then keep it. If that fails the piece is dropped again and the chosen files are put
+        back in the form, so nothing is lost; the error (InputError for unusable files, with a message for the user) is raised."""
+        try:
+            piece.report = Report(*self._analyze(recording, piece.score, self.storage / piece.id / "take1", on_progress, piece.reference))
+        except BaseException:
+            self.pieces.remove(piece)
+            self.video, self.score, self.reference = recording, piece.score, piece.reference
+            raise
+        finally:
+            piece.analyzing = False
         self._save(piece)
+
+    def analyze(self, on_progress):
+        """Analyse the chosen recording against the chosen score -> the new Piece (also self.piece, first in `pieces`). on_progress({"stage", "label", "fraction",
+        "ceiling", ...}) is called as the stages go (utils/progress.Tracker). Raises InputError for unusable files (the message is for the user)."""
+        piece, recording = self.begin_piece()
+        self.run_piece(piece, recording, on_progress)
+        self.piece = piece
         return piece
 
     def add_take(self, path, on_progress):

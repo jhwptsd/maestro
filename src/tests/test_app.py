@@ -254,6 +254,8 @@ class ViewTests(WithApp):
         text = w.texts(settings_view.build(self.app(), state))
         for expected in ("Settings", "Written feedback", "Using llama3.2:3b.", "In use", "Download", "What is installed", "Any video or audio format"):
             self.assertIn(expected, text)
+        other = w.texts(settings_view.build(self.app(), {**state, "installed": [{"id": "llama3.1:latest", "label": "llama3.1:latest (4.9 GB)"}], "model": "llama3.1:latest"}))
+        self.assertIn("llama3.1:latest", other)                                                  # a model that is not one of the suggestions is listed too
         stopped = w.texts(settings_view.build(self.app(), {"running": False, "model": None, "installed": [], "suggested": []}))
         self.assertIn("Ollama is not running", stopped)
 
@@ -359,6 +361,33 @@ class AppActions(WithApp):
         asyncio.run(app.delete_piece(self.controller.pieces[0].id))
         self.assertEqual(self.controller.pieces, [])
         self.assertIn("Analyze", w.texts(page.controls[-1]))
+
+    def test_a_piece_is_listed_while_it_is_analysed_and_leaving_the_screen_does_not_stop_it(self):
+        page, app = self.make()
+        take, score = files(self.d)
+        self.controller.set_video(take)
+        self.controller.set_score(score)
+        real, seen = self.controller.run_piece, {}
+
+        def run(piece, recording, on_progress):                                                  # the user opens another screen while it works
+            app.show(w.muted("elsewhere"), "settings")
+            seen["sidebar"] = w.texts(page.controls[-1])
+            real(piece, recording, on_progress)
+        self.controller.run_piece = run
+        asyncio.run(app.start_analysis())
+        self.assertIn("Analyzing...", seen["sidebar"])                                           # listed at once, marked as in progress
+        text = w.texts(page.controls[-1])
+        self.assertIn("elsewhere", text)                                                         # still where the user went ...
+        self.assertTrue(any(t.startswith("1 take") for t in text))                               # ... but the piece is now ready in the sidebar
+        self.assertEqual([p.analyzing for p in self.controller.pieces], [False])
+
+    def test_a_failed_analysis_removes_the_piece_and_keeps_the_choices(self):
+        page, app = self.make()
+        self.controller.set_video(self.d / "missing.wav")
+        self.controller.set_score(self.d / "missing.musicxml")
+        asyncio.run(app.start_analysis())
+        self.assertEqual(self.controller.pieces, [])
+        self.assertTrue(self.controller.ready)
 
     def test_a_new_take_is_analysed_added_and_answered(self):
         page, app = self.make()

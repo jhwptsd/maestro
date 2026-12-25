@@ -13,9 +13,12 @@ def row(content, active, on_click):
 def piece_row(app, piece, active):
     """A piece: its title, how many takes and the latest overall score, and a menu to delete it."""
     takes = piece.report.takes
-    overall = takes[-1].data["scores"].get("overall")
-    detail = f"{len(takes)} take" + ("s" if len(takes) != 1 else "") + (f" - {overall:.0f}" if overall is not None else "")
-    menu = ft.PopupMenuButton(icon=ft.Icons.MORE_HORIZ, icon_size=18, tooltip="More", items=[ft.PopupMenuItem(content="Delete", icon=ft.Icons.DELETE_OUTLINE,
+    if piece.analyzing:                                        # (nothing to open or delete yet but its progress)
+        detail, menu = "Analyzing...", ft.Container(ft.ProgressRing(width=14, height=14, stroke_width=2, color=theme.ACCENT), padding=ft.Padding.only(right=8))
+    else:
+        overall = takes[-1].data["scores"].get("overall")
+        detail = f"{len(takes)} take" + ("s" if len(takes) != 1 else "") + (f" - {overall:.0f}" if overall is not None else "")
+    menu = menu if piece.analyzing else ft.PopupMenuButton(icon=ft.Icons.MORE_HORIZ, icon_size=18, tooltip="More", items=[ft.PopupMenuItem(content="Delete", icon=ft.Icons.DELETE_OUTLINE,
                                                                                                            on_click=lambda e, i=piece.id: app.run(app.delete_piece, i))])
     label = ft.Column([ft.Text(piece.title, size=14, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, weight=ft.FontWeight.W_500), w.muted(detail, 12)], spacing=0, expand=True)
     return row(ft.Row([label, menu], spacing=0, vertical_alignment=ft.CrossAxisAlignment.CENTER), active, lambda e, i=piece.id: app.open_piece(i))

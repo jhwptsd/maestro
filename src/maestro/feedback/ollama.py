@@ -14,7 +14,7 @@ import urllib.request
 
 
 DEFAULT_MODEL = "llama3.2:3b"
-PREFER = ("llama3.2", "qwen", "gemma", "phi3", "llama3", "mistral")    # substrings of installed model names, best first, when choosing one
+PREFER = ("llama3.2", "qwen", "gemma", "phi3", "llama3", "mistral", "llama")    # substrings of installed model names, best first, when choosing one
 SUGGESTED = (                                                          # offered for download, smallest first
     {"id": "llama3.2:1b", "label": "Llama 3.2 1B (1.3 GB; fastest, simplest feedback)"},
     {"id": "llama3.2:3b", "label": "Llama 3.2 3B (2 GB; best balance)"},
@@ -44,7 +44,8 @@ def base_url():
         return BASE_URL
     host = os.environ.get("OLLAMA_HOST", "").strip()
     if host:
-        return host.rstrip("/") if "://" in host else f"http://{host}"
+        url = host.rstrip("/") if "://" in host else f"http://{host}"
+        return url.replace("//0.0.0.0", "//localhost")          # 0.0.0.0 is how a server is told to listen on everything, not an address to call (fails on Windows)
     return "http://localhost:11434"
 
 
