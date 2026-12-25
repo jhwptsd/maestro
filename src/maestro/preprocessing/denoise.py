@@ -37,23 +37,32 @@ HIGHPASS_HZ = 40.0     # violin's lowest fundamental is 196 Hz; below ~40 Hz is 
 GUARD_BINS = 2         # keep this many bins around every loud cell (vibrato sidebands)
 
 
+CHUNK = 1024           # frames transformed at a time: keeps the temporaries small however long the recording is
+
+
 def _stft(y, n_fft, hop):
     """Hann-windowed STFT (frames x bins) of `y` padded by n_fft on both sides, plus the window."""
     win = np.hanning(n_fft + 1)[:-1]                       # periodic Hann: perfect reconstruction at 75% overlap
     frames = sliding_window_view(np.pad(y, (n_fft, n_fft)), n_fft)[::hop]
-    return np.fft.rfft(frames * win, axis=1), win
+    spec = np.empty((len(frames), n_fft // 2 + 1), np.complex64)       # single precision: half the memory, far below what the ear can tell
+    for a in range(0, len(frames), CHUNK):
+        spec[a:a + CHUNK] = np.fft.rfft(frames[a:a + CHUNK] * win, axis=1)
+    return spec, win
 
 
 def _istft(spec, win, hop, length):
     """Inverse of _stft: windowed overlap-add normalised by the summed squared window."""
     n_fft, n = len(win), len(spec)
     parts = n_fft // hop                                   # frames overlapping any sample (4 at 75% overlap)
-    frames = (np.fft.irfft(spec, n_fft, axis=1) * win).reshape(n, parts, hop)
-    squares = np.broadcast_to((win ** 2).reshape(parts, hop), (n, parts, hop))
+    squares = (win ** 2).reshape(parts, hop)
     out, norm = np.zeros((n + parts - 1, hop)), np.zeros((n + parts - 1, hop))
-    for q in range(parts):                                 # frame i, part q lands in hop-block i + q
-        out[q:q + n] += frames[:, q]
-        norm[q:q + n] += squares[:, q]
+    for a in range(0, n, CHUNK):
+        m = min(CHUNK, n - a)
+        frames = (np.fft.irfft(spec[a:a + m], n_fft, axis=1) * win).reshape(m, parts, hop)
+        for q in range(parts):                             # frame i, part q lands in hop-block i + q
+            out[a + q:a + q + m] += frames[:, q]
+    for q in range(parts):
+        norm[q:q + n] += squares[q]
     return (out.ravel() / np.maximum(norm.ravel(), 1e-8))[n_fft:n_fft + length]
 
 
@@ -78,38 +87,43 @@ def denoise_audio(y, sr, reduction_db=AUDIO_DEFAULTS["reduction_db"], alpha=AUDI
         return y.astype(np.float32), off
     hop = n_fft // 4
     spec, win = _stft(y, n_fft, hop)
-    power = np.abs(spec) ** 2
-    energy = power.sum(axis=1)
+    power = spec.real ** 2 + spec.imag ** 2                              # float32
+    energy = power.sum(axis=1, dtype=np.float64)
 
     # 1. noise spectrum: median of the quietest frames (median of exponential-distributed power = mean * ln 2)
     if noise_profile is not None and len(noise_profile) >= n_fft:
-        noise = (np.abs(_stft(np.asarray(noise_profile, dtype=np.float64), n_fft, hop)[0]) ** 2).mean(axis=0)
+        noise_spec = _stft(np.asarray(noise_profile, dtype=np.float64), n_fft, hop)[0]
+        noise = (noise_spec.real ** 2 + noise_spec.imag ** 2).mean(axis=0, dtype=np.float64)
     else:
         quiet = energy <= np.quantile(energy, quiet_frac)
-        noise = np.median(power[quiet], axis=0) / np.log(2)
+        noise = np.median(power[quiet], axis=0).astype(np.float64) / np.log(2)
     noise = np.maximum(_smooth(noise, 5), 1e-12)
     loud = energy >= np.median(energy)
     sig = max(energy[loud].mean() - noise.sum(), 1e-12)
     info = {"snr_db": float(10 * np.log10(sig / noise.sum())),
             "noise_floor_db": float(10 * np.log10(noise.sum() / energy.max())), "applied": True}
 
-    # 2. decision-directed Wiener gain per cell, limited to reduction_db
+    # 2. decision-directed Wiener gain per cell, limited to reduction_db (`power` becomes the a-posteriori SNR in place; the gain is kept in float32)
     gmin = 10 ** (-reduction_db / 20)
-    gain = np.empty_like(power)
+    power /= noise.astype(np.float32)
+    gain = np.empty(power.shape, np.float32)
     g_prev, snr_prev = np.ones(power.shape[1]), np.ones(power.shape[1])
     for t in range(len(power)):
-        post = power[t] / noise                                           # a-posteriori SNR
+        post = power[t].astype(np.float64)
         prior = alpha * g_prev ** 2 * snr_prev + (1 - alpha) * np.maximum(post - 1, 0)
-        g = np.maximum(prior / (1 + prior), gmin)
-        gain[t], g_prev, snr_prev = g, g, post
+        g_prev = np.maximum(prior / (1 + prior), gmin)
+        gain[t], snr_prev = g_prev, post
+    del power
     # 3. never attenuate the neighbourhood of a loud cell (vibrato sidebands, partial skirts)
     guarded = gain.copy()
     for s in range(1, GUARD_BINS + 1):
-        guarded[:, s:] = np.maximum(guarded[:, s:], gain[:, :-s])
-        guarded[:, :-s] = np.maximum(guarded[:, :-s], gain[:, s:])
+        np.maximum(guarded[:, s:], gain[:, :-s], out=guarded[:, s:])
+        np.maximum(guarded[:, :-s], gain[:, s:], out=guarded[:, :-s])
+    del gain
     guarded[:, np.fft.rfftfreq(n_fft, 1 / sr) < HIGHPASS_HZ] = gmin       # rumble / DC
 
-    return _istft(spec * guarded, win, hop, len(y)).astype(np.float32), info
+    spec *= guarded
+    return _istft(spec, win, hop, len(y)).astype(np.float32), info
 
 
 # ------------------------------------------------------------------ video

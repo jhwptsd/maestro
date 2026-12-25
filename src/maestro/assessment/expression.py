@@ -13,7 +13,6 @@
 import numpy as np
 
 from maestro.assessment.events import Context, cause, make_event, module_result, ramp
-from maestro.audio.tone_quality import note_tone
 from maestro.audio.vibrato import note_vibrato
 
 LEVELS = {"ppp": 0, "pp": 1, "p": 2, "mp": 3, "mf": 4, "f": 5, "ff": 6, "fff": 7}
@@ -199,7 +198,7 @@ def assess_expression(score_notes, perf_notes, alignment, ctx=None):
     tones = {}
     for i, p in ctx.matches:
         n = ctx.notes[p]
-        t = note_tone(ctx.y, ctx.sr, n["onset"], n.get("offset", n["onset"]), n["hz"])
+        t = ctx.tone(n["onset"], n.get("offset", n["onset"]), n["hz"])
         if t:
             tones[i] = t
     dyn_events, dyn = _dynamics(ctx, tones)

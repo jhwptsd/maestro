@@ -14,8 +14,12 @@ HARMONICS = 20
 
 
 def _frame_rms(x):
+    """RMS of every FRAME-long window of `x` taken every HOP samples (from a running sum of squares: no per-window loop)."""
     n = 1 + max(0, len(x) - FRAME) // HOP
-    return np.array([np.sqrt(np.mean(x[i * HOP:i * HOP + FRAME] ** 2) + 1e-12) for i in range(n)])
+    csum = np.concatenate(([0.0], np.cumsum(np.square(x, dtype=np.float64))))
+    starts = np.arange(n) * HOP
+    ends = np.minimum(starts + FRAME, len(x))
+    return np.sqrt(np.maximum(csum[ends] - csum[starts], 0.0) / (ends - starts) + 1e-12)
 
 
 def note_tone(y, sr, start, end, hz):

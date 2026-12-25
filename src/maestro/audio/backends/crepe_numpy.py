@@ -54,20 +54,31 @@ def bin_range(fmin, fmax):
 
 
 def viterbi(prob, transition):
-    """Most likely state path through `prob` (states, frames) with `transition[i, j]` = P(j next | i now), uniform start: librosa.sequence.viterbi in numpy."""
+    """Most likely state path through `prob` (states, frames) with `transition[i, j]` = P(j next | i now), uniform start: librosa.sequence.viterbi in numpy.
+    CREPE's transitions only connect bins a few steps apart (a band around the diagonal), so each step looks at those few predecessors of every state instead of
+    all of them (about 15 times less work than the dense version, with the same path: the predecessors left out have a probability of 1e-308)."""
     tiny = np.finfo(prob.dtype).tiny
     log_trans, log_prob = np.log(transition + tiny), np.log(prob + tiny)
     states, steps = prob.shape
-    value = log_prob[:, 0] - np.log(states)
-    pointer = np.zeros((steps, states), dtype=np.int64)
+    near = np.argwhere(transition > 0)
+    half = int(np.abs(near[:, 0] - near[:, 1]).max())
+    cols = np.arange(states)
+    offsets = np.arange(-half, half + 1)[:, None]                            # predecessor of state j at offset d is j + d
+    pred = cols[None, :] + offsets
+    band = np.where((pred >= 0) & (pred < states), log_trans[pred.clip(0, states - 1), cols], -np.inf)        # (2 * half + 1, states)
+    padded = np.full(states + 2 * half, -np.inf)
+    window = sliding_window_view(padded, states)                              # window[k] is `value` shifted by k - half (a view of `padded`)
+    padded[half:half + states] = log_prob[:, 0] - np.log(states)
+    pointer = np.zeros((steps, states), dtype=np.int8)                       # which offset was the best predecessor
     for t in range(1, steps):
-        scores = value[:, None] + log_trans                                  # [from, to]
-        pointer[t] = scores.argmax(axis=0)
-        value = log_prob[:, t] + scores[pointer[t], np.arange(states)]
+        scores = window + band
+        best = scores.argmax(axis=0)
+        pointer[t] = best
+        padded[half:half + states] = log_prob[:, t] + scores[best, cols]
     path = np.empty(steps, dtype=np.int64)
-    path[-1] = value.argmax()
+    path[-1] = padded[half:half + states].argmax()
     for t in range(steps - 1, 0, -1):
-        path[t - 1] = pointer[t, path[t]]
+        path[t - 1] = path[t] + pointer[t, path[t]] - half
     return path
 
 

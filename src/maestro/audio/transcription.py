@@ -70,9 +70,11 @@ def _merge_dropouts(segs, sm, onset_frames, max_dev, max_gap_frames):
 
 def _split_at_onsets(segs, onset_frames, min_frames):
     """Split a piece wherever a bow onset falls inside it (leaving at least `min_frames` on each side)."""
+    onsets = np.sort(np.asarray(onset_frames))                       # sorted once: each piece then finds its onsets by bisection, not by scanning them all
     pieces = []
     for start, end in segs:
-        cuts = [start] + [f for f in onset_frames if start + min_frames <= f <= end - min_frames] + [end]
+        inside = onsets[np.searchsorted(onsets, start + min_frames, "left"):np.searchsorted(onsets, end - min_frames, "right")]
+        cuts = [start, *inside.tolist(), end]
         pieces += zip(cuts[:-1], cuts[1:])
     return pieces
 

@@ -83,6 +83,7 @@ class Context:
         self.neural = (perf.assessment or {}).get("neural") or {}      # assessment/neural.py windows, if enabled
         self.matches = [(a["score_idx"], a["perf_idx"]) for a in self.alignment if a["perf_idx"] is not None]
         self._by_score = {s: p for s, p in self.matches}
+        self._tones = {}
 
     @classmethod
     def from_parts(cls, score, notes, alignment):
@@ -91,6 +92,14 @@ class Context:
         perf = Performance()
         perf.score_features, perf.audio_features, perf.alignment = score, {"notes": notes}, alignment
         return cls(perf)
+
+    def tone(self, onset, offset, hz):
+        """audio/tone_quality.note_tone of a note's span, computed once however many modules ask (None without audio)."""
+        key = (onset, offset, hz)
+        if key not in self._tones:
+            from maestro.audio.tone_quality import note_tone
+            self._tones[key] = None if self.y is None else note_tone(self.y, self.sr, onset, offset, hz)
+        return self._tones[key]
 
     def played(self, score_idx):
         """The performed note (dict) matched to a score note, or None."""

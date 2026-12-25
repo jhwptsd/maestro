@@ -10,7 +10,6 @@
 import numpy as np
 
 from maestro.assessment.events import Context, cause, make_event, module_result, ramp
-from maestro.audio.tone_quality import note_tone
 
 MIN_STABILITY_S = 0.3                # the level of a shorter note has too few frames to be called unsteady
 MIN_NOTE_S = 0.15                    # shorter notes have too few frames for stable descriptors
@@ -46,7 +45,7 @@ def assess_tone(score_notes, perf_notes, alignment, ctx=None):
     for i, p in ctx.matches:
         n = ctx.notes[p]
         if n.get("offset", 0) - n["onset"] >= MIN_NOTE_S:
-            t = note_tone(ctx.y, ctx.sr, n["onset"], n["offset"], n["hz"])
+            t = ctx.tone(n["onset"], n["offset"], n["hz"])
             if t:
                 tones[i] = t
     if len(tones) < 3:
