@@ -77,8 +77,3 @@ def torch_device(preference=None):
     kind, target = choose(preference)
     return target if kind == "torch" else "cpu"
 
-
-def describe():
-    """One line for logs: what is available and what 'auto' picks."""
-    kind, target = choose()
-    return f"torch accelerator: {torch_accelerator() or 'none'}; onnx GPU provider: {onnx_gpu_provider() or 'none'}; auto -> {kind}:{target}"

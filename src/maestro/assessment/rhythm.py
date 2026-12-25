@@ -16,7 +16,7 @@ import numpy as np
 
 from maestro.assessment.events import Context, cause, make_event, module_result, ramp
 
-MS_GOOD, MS_OK = 40, 100            # |timing error| in milliseconds: on time / a bit off / off (shared by every chart)
+MS_OK = 100                      # |timing error| in milliseconds above which a note counts as off
 MS_SEVERE = 250                     # severity 1.0 from here
 TOL_FRACTION = 0.3                  # the allowed error is this fraction of the local gap between notes, clipped to
 TOL_MIN_S, TOL_MAX_S = 0.07, MS_OK / 1000   # [70 ms (onset detection and 30 fps video cannot resolve less), MS_OK]

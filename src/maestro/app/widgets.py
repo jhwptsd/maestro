@@ -43,11 +43,6 @@ def primary_button(label, icon, on_click, enabled=True, height=54):
                         shadow=ft.BoxShadow(blur_radius=22, color=ft.Colors.with_opacity(0.35, theme.ACCENT), offset=ft.Offset(0, 8)) if enabled else None)
 
 
-def soft_button(label, icon, on_click, enabled=True):
-    """A quiet secondary action."""
-    return ft.FilledTonalButton(content=label, icon=icon, on_click=on_click, disabled=not enabled)
-
-
 def option(icon, title, subtitle, on_click, enabled=True):
     """A large tappable choice (record / choose a file): icon badge, title, one line of explanation."""
     badge = ft.Container(ft.Icon(icon, color="#ffffff", size=24), width=48, height=48, border_radius=14, gradient=theme.gradient(), alignment=ft.Alignment.CENTER)
@@ -78,7 +73,7 @@ def bubble(text, mine):
 
 
 def centered(content, max_width=theme.MAX_WIDTH, padding=ft.Padding.symmetric(horizontal=18, vertical=14)):
-    """A column of content centred on a wide screen, full width on a phone."""
+    """A column of content centred in a wide window, full width in a narrow one."""
     return ft.Row([ft.Container(content, max_width=max_width, padding=padding, expand=True)], alignment=ft.MainAxisAlignment.CENTER,
                   vertical_alignment=ft.CrossAxisAlignment.START)
 

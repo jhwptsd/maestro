@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 def models_root():
-    """The models folder: $MAESTRO_MODELS, else the installed app's own storage (Flet sets FLET_APP_STORAGE_DATA: the folder inside an installed app is
+    """The models folder: $MAESTRO_MODELS, else the installed app's own storage (Flet sets FLET_APP_STORAGE_DATA: the folder inside an installed app may be
     read-only, this one is not), else <repo>/models."""
     if os.environ.get("MAESTRO_MODELS"):
         return Path(os.environ["MAESTRO_MODELS"])

@@ -8,10 +8,10 @@ ACCENT = "#7c5cff"
 ACCENT_2 = "#38b6ff"
 GOOD, OK, BAD = "#2fbf8f", "#f0a93a", "#ef6a6a"
 RADIUS = 20
-MAX_WIDTH = 760                   # content column: comfortable on a phone, not stretched on a desktop
+MAX_WIDTH = 760                   # content column: comfortable to read, not stretched across a wide window
 
 
-def gradient(angle=None):
+def gradient():
     """The accent gradient (hero, primary button, rings)."""
     return ft.LinearGradient(begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT, colors=[ACCENT, ACCENT_2])
 

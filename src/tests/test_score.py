@@ -45,9 +45,6 @@ class ParseMusicXML(unittest.TestCase):
         self.assertEqual(c.onset, e.onset)                     # chord = simultaneous; rest skipped
         self.assertAlmostEqual(c.onset, 2.0)   # after A4 (1 beat) + rest (1 beat) at 60 bpm
 
-    def test_json_roundtrip(self):
-        s = self.parse(musicxml([69, 71]))
-        self.assertEqual(Score.from_json(s.to_json()), s)
 
 
 class Dynamics(unittest.TestCase):

@@ -3,16 +3,15 @@
 # The Flet views (app/views/) only show and collect; everything that does work lives here so it can be tested without a screen and reused by any front
 # end: choosing the recording and the score, running the analysis with progress, the written feedback and the chat, and the writing model's status.
 # Every method that takes time BLOCKS; the views run them off the interface thread (page.run_thread).
-# `Controller(storage)` keeps its files in `storage` (on a phone: the app's own storage folder, which Flet gives in FLET_APP_STORAGE_TEMP).
+# `Controller(storage)` keeps its files in `storage` (the installed app's own temporary folder, which Flet gives in FLET_APP_STORAGE_TEMP).
 import os
 import shutil
 import tempfile
 from pathlib import Path
 
 from maestro import analyze
-from maestro.feedback import chat, generator, ollama, ondevice, prompts, settings
+from maestro.feedback import chat, generator, ollama, prompts, settings
 from maestro.app.report_data import media_source, report_data
-from maestro.score.scan import pages_to_score_file
 from maestro.utils import capabilities
 from maestro.utils.errors import InputError
 from maestro.utils.progress import Tracker
@@ -80,7 +79,7 @@ class Controller:
     def __init__(self, storage=None):
         self.storage = Path(storage or os.environ.get("FLET_APP_STORAGE_TEMP") or tempfile.mkdtemp(prefix="maestro_app_"))
         self.storage.mkdir(parents=True, exist_ok=True)
-        self.video = self.score = self.reference = None          # paths chosen or made by the camera (the reference is an optional professional recording)
+        self.video = self.score = self.reference = None          # paths chosen or recorded (the reference is an optional professional recording)
         self.report = None
         self._runs = 0
 
@@ -93,19 +92,6 @@ class Controller:
 
     def set_reference(self, path):
         self.reference = str(path) if path else None
-
-    def save_take(self, data, suffix):
-        """Bytes recorded by the camera or microphone -> a file in storage, set as the recording."""
-        path = self.storage / f"take{suffix}"
-        path.write_bytes(data)
-        self.set_video(path)
-        return path
-
-    def save_scan(self, photos):
-        """Photos of score pages (bytes) -> one cleaned file (jpg or pdf), set as the score. InputError / ToolMissingError as scan.py."""
-        path = pages_to_score_file(photos, self.storage)
-        self.set_score(path)
-        return path
 
     @property
     def ready(self):
@@ -152,13 +138,7 @@ class Controller:
     def write_feedback(self):
         """Written feedback for the current report (kept on it) -> its text. ollama.LLMError (readable) if the model is not available."""
         report = self.report
-        try:
-            report.feedback = generator.feedback_from_digest(report.takes[0].digest)
-        except ollama.LLMError as e:
-            if capabilities.detect()["mobile"] and "not running" in str(e):          # a phone has no Ollama to install: say what is true instead
-                raise ollama.LLMError("The written feedback needs a writing model, and this phone cannot run one yet. "
-                                      "Everything measured is below.") from None
-            raise
+        report.feedback = generator.feedback_from_digest(report.takes[0].digest)
         return report.feedback
 
     def ask(self, question):
@@ -178,12 +158,11 @@ class Controller:
     @staticmethod
     def model_state():
         """{running, model, installed, suggested} for the settings screen (ollama.py): what the writing model is and what could be downloaded."""
-        device = ondevice.list_models()
         try:
             installed, running = ollama.list_models(), ollama.reachable()
         except ollama.LLMError:
             installed, running = [], False
-        return {"running": running, "device": bool(device), "model": settings.get_model() or ollama.pick_model(installed), "installed": installed,
+        return {"running": running, "model": settings.get_model() or ollama.pick_model(installed), "installed": installed,
                 "suggested": list(ollama.SUGGESTED)}
 
     @staticmethod

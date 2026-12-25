@@ -14,9 +14,6 @@ pytest
 flet>=1.1         # the app (extra `app`)
 flet-video
 flet-audio-recorder
-flet-camera
-flet-permission-handler
-Pillow
 
 # Optional neural tone/expression judgement:
 # transformers>=4.40

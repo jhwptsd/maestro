@@ -19,7 +19,7 @@ def draw():
     gradient = (np.array(ACCENT) * (1 - t) + np.array(ACCENT_2) * t).astype(np.uint8)
     image = Image.fromarray(gradient, "RGB").convert("RGBA")
     mask = Image.new("L", (SIZE, SIZE), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, SIZE - 1, SIZE - 1), radius=SIZE // 4.5, fill=255)       # the rounded square iOS and macOS expect
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, SIZE - 1, SIZE - 1), radius=SIZE // 4.5, fill=255)       # the rounded square macOS expects
     image.putalpha(mask)
     d, width, gap = ImageDraw.Draw(image), 62, 36
     left = (SIZE - (len(BARS) * width + (len(BARS) - 1) * gap)) // 2

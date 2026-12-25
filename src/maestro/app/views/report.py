@@ -119,7 +119,7 @@ class Report:
                                               ft.Column([ft.Text(title, weight=ft.FontWeight.W_600), w.muted(detail, 12)], spacing=1, expand=True),
                                               ft.Icon(ft.Icons.PLAY_ARROW_ROUNDED, color=ft.Colors.ON_SURFACE_VARIANT)], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                                       padding=ft.Padding.symmetric(horizontal=12, vertical=10), border_radius=14, ink=True, bgcolor=ft.Colors.SURFACE_CONTAINER,
-                                      on_click=lambda e_, t=max(0.0, e["start"] - 1.0): self.app.run(self.seek, t)))
+                                      on_click=lambda _, t=max(0.0, e["start"] - 1.0): self.app.run(self.seek, t)))
         more = [w.muted(f"and {len(events) - EVENTS_SHOWN} smaller ones", 12)] if len(events) > EVENTS_SHOWN else []
         return w.card(ft.Column([w.section("Most important moments", ft.Icons.FLAG_OUTLINED)] + (tiles or [w.muted("No problems were found.")]) + more, spacing=8))
 

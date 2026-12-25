@@ -26,7 +26,7 @@ STACCATO_RATIO, LEGATO_RATIO = 0.6, 0.85     # sounding length / gap to the next
 NEURAL_BAD = 0.35                # p(expressive) below this marks a window as mechanical
 
 
-def _bow_cause(ctx, start, end, what):
+def _bow_cause(ctx, start, end):
     """Cause hypothesis from the bow strokes overlapping [start, end]: is the bow speed (hence loudness/colour) varying?"""
     speeds = [s["mean_speed"] for s in ctx.strokes()]
     inside = [s for s in ctx.strokes() if s["end"] >= start and s["start"] <= end]
@@ -51,7 +51,7 @@ def _dynamics(ctx, tones):
         if slope < MIN_DB_PER_LEVEL:
             first, last = (min(ctx.notes[ctx._by_score[i]]["onset"] for i, _, _ in marked),
                            max(ctx.notes[ctx._by_score[i]]["onset"] for i, _, _ in marked))
-            causes = [c for c in (_bow_cause(ctx, first, last, "loudness"),) if c] or \
+            causes = [c for c in (_bow_cause(ctx, first, last),) if c] or \
                      [cause("limited_dynamic_range", 0.4)]
             events.append(make_event("expression", "flat_dynamics", first, last, ramp(slope, MIN_DB_PER_LEVEL, 0.0), causes, ctx,
                                      value=float(slope), expected=MIN_DB_PER_LEVEL, unit="dB per step"))
@@ -87,7 +87,7 @@ def _dynamics(ctx, tones):
             a, b = ctx.played(run[0]), ctx.played(run[-1])
             events.append(make_event(
                 "expression", f"{h}_missing", a["onset"], b.get("offset", b["onset"]), ramp(want * change, HAIRPIN_MIN_DB, -3),
-                [c for c in (_bow_cause(ctx, a["onset"], b["onset"], "the swell"),) if c] or
+                [c for c in (_bow_cause(ctx, a["onset"], b["onset"]),) if c] or
                 [cause("hairpin_ignored", 0.4)],
                 ctx, run[0], ctx._by_score[run[0]], change, want * HAIRPIN_MIN_DB, "dB"))
     return events, (None if fit is None else {"db_per_level": float(fit[0])})

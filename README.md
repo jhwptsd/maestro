@@ -54,7 +54,7 @@ pip install -e ".[audio,neural,dev]"          # everything except VioPose (which
 
 The rule-based analysis works as soon as the package is installed; the CLAP judgement is an optional extra on top.
 
-**The app**: `flet run src/main.py` (see [The app](#the-app-flet)): choose or record your playing, choose or scan the score, and read the report.
+**The app**: `flet run src/main.py` (see [The app](#the-app-flet)): choose or record your playing, choose the score, and read the report.
 
 **Command line**: `python src/scripts/analyze.py performance.mp4 score.musicxml out/ [--pitch-backend crepe|yin|pyin|basic_pitch]
 [--neural clap] [--no-feedback] [--model NAME]` writes `out/assessment.json` (all events), `out/feedback.json` (the written feedback, when Ollama is running) and the
@@ -130,10 +130,10 @@ then answers follow-up questions in a chat (`maestro/feedback/`). There is no ac
 (Settings in the app, with a progress toast, or `ollama pull llama3.2:3b`); a model you already have (e.g. `qwen3.5:4b`) is used as it is.
 
 - **Models**: the ones offered are small 4-bit models of 1 to 4 billion parameters (Llama 3.2 1B/3B, Qwen 3.5 4B, Qwen 2.5 1.5B, Gemma 2 2B,
-  Phi 3.5 mini), light enough for a laptop and for a recent phone. For them Maestro sends a compact summary (the 10 worst events, 5 worst bars),
+  Phi 3.5 mini), light enough for a laptop (Llama 3.1 8B is offered for computers with the memory). For them Maestro sends a compact summary (the 10 worst events, 5 worst bars),
   switches "thinking" off (thinking models would otherwise return nothing) and sets an 8192-token context (Ollama's default
   would silently cut the prompt). Expect plainer feedback than from a large hosted model. `OLLAMA_HOST` points Maestro at an Ollama on another
-  machine. Maestro itself is a computer app; it does not run on an iPhone.
+  machine.
 - **Feedback is written automatically** when a report is opened (one call per analysis; the answer is kept, and a failure shows a readable
   message with a retry button). **Chat**: below the feedback, ask anything about your playing ("why is my intonation sharp in bar 12?"); the
   model sees the same digest and the feedback, plus the conversation (up to 20 questions per analysis; "New conversation" clears it). From the
@@ -208,7 +208,7 @@ causes come from the measured features inside each window. It is zero-shot and c
 
 ## The app (Flet)
 
-`src/main.py` is the app: one Python code base for Windows, macOS, Linux, Android and iOS, built with [Flet](https://flet.dev) (Flutter underneath). It lets you choose or **record** your playing, choose or **scan** the score, a progress ring while it analyses, then a report with score rings,
+`src/main.py` is the app: a desktop app for Windows, macOS and Linux, built with [Flet](https://flet.dev) (Flutter underneath). It lets you choose or **record** (microphone) your playing, choose the score, a progress ring while it analyses, then a report with score rings,
 the recording, the written feedback in a teacher's own words, a chat, a bar-by-bar strip and the most important moments (tap one to hear it). The look follows the device's light or dark setting.
 
 - **A professional recording (optional)** can be chosen on the home screen (step 3): the report then lists how your playing differs from theirs among its events and the teacher talks about it (see "Professional reference"). It is a file, not a link.
@@ -217,11 +217,10 @@ the recording, the written feedback in a teacher's own words, a chat, a bar-by-b
 ```bash
 pip install -e ".[app]"                # (setup.sh / setup.ps1 install it)
 flet run src/main.py                   # a desktop window
-flet build windows|macos|linux         # an installable desktop app
-flet build apk | ipa                   # a phone app: needs the Flutter SDK (and Xcode for iOS); settings are in pyproject.toml [tool.flet]
+flet build windows|macos|linux         # an installable desktop app: needs the Flutter SDK; settings are in pyproject.toml [tool.flet]
 ```
 
-`app/controller.py` holds the logic without any screen code, `app/views/` the screens (home, progress, report, settings, camera and microphone sheets), `app/theme.py`
+`app/controller.py` holds the logic without any screen code, `app/views/` the screens (home, progress, report, settings, the microphone sheet), `app/theme.py`
 and `app/widgets.py` the look, `app/report_data.py` what the report takes from an analysis.
 
 ### The Windows, macOS and Linux app
@@ -233,36 +232,19 @@ and `app/widgets.py` the look, `app/report_data.py` what the report takes from a
 python src/scripts/build_desktop.py          # on Windows, macOS or Linux: exports the CREPE network, then `flet build` (needs the Flutter SDK)
 ```
 
-- **Inside the app:** Python, numpy, scipy, Pillow, ONNX Runtime and **the CREPE network already exported** (`src/scripts/export_crepe_onnx.py` runs at build time into
+- **Inside the app:** Python, numpy, scipy, ONNX Runtime and **the CREPE network already exported** (`src/scripts/export_crepe_onnx.py` runs at build time into
   `src/assets/models`). CREPE no longer needs PyTorch: framing, the Viterbi decoding and the network call are numpy and ONNX Runtime (`audio/backends/crepe_numpy.py`, checked
   against torchcrepe to within 1.5 cents), so the installer is hundreds of megabytes smaller. Models and settings are kept in the app's own writable folder.
 - **Installed by the user, found by the app:** ffmpeg (any recording format and video; Settings shows the one-line install command for the system), Ollama (the writing model;
-  Settings downloads small models into it) and, optional, Audiveris (scanning a score).
+  Settings downloads small models into it) and, optional, Audiveris (reading a PDF or image score).
 - **Not in the installer:** body movement (VioPose needs its own Python 3.9 environment, made by `setup_viopose.py` from a repository checkout; point the app at it with the
   `VIOPOSE_DIR` and `VIOPOSE_PYTHON` environment variables). Without it the app does everything else and says so.
-- The window opens at 1000 x 860 and shrinks to a phone's shape; the macOS entitlements (microphone, camera, reaching Ollama) and usage texts are in `pyproject.toml`; the
+- The window opens at 1000 x 860 (smallest 720 x 600); the macOS entitlements (microphone, reaching Ollama) and usage texts are in `pyproject.toml`; the
   icon is `src/assets/icon.png` (`src/scripts/make_icon.py` draws it).
 - **Not yet run:** a real build on each system (no Flutter in the environment this was written in), the workflow on GitHub, code signing and notarisation (macOS needs an Apple
   developer account; Windows installers show a warning until signed), and an installer package (`flet build` gives the app folder or bundle).
 
-**What runs on a phone, honestly.** The analysis was written for a computer, and Flet gives a phone the Python language and pure-Python packages, not the programs
-and heavy libraries Maestro uses. `utils/capabilities.py` asks the device what it has, and the app offers what works and says what does not:
-
-| part | computer | phone (as built now) |
-|---|---|---|
-| recording | microphone, or camera with ffmpeg | microphone, saved as WAV (no ffmpeg is needed to read it) |
-| recording formats | anything ffmpeg reads | WAV only |
-| pitch | CREPE network (ONNX Runtime, no PyTorch needed; or PyTorch) | the YIN tracker (numpy only) |
-| score | MusicXML, MIDI, PDF or photo (Audiveris) | MusicXML or MIDI (reading a photo needs Audiveris, which is Java) |
-| bowing and posture | VioPose (TensorFlow) | not available |
-| written feedback and chat | a small model through Ollama | not available yet: no model runtime exists for it in this stack |
-| intonation, rhythm, expression, tone | yes | yes |
-
-Scanning pages is built (photos are cleaned of shadow, several pages become one PDF) and works wherever Audiveris is installed; on a phone the button is greyed out with the
-reason. Making the phone version complete would need native pieces that Flet cannot call from Python today: a media decoder (for ffmpeg's job), a pose model
-(Apple Vision / ML Kit), a music reader and an on-device language model (llama.cpp or Core ML). Until then the phone app is the audio-only, MusicXML-score subset above, and a
-computer gives everything. **Finding what blocks iOS, and the on-device model:** `src/docs/ios.md` lists six ways to find every feature that cannot run on iOS (a code audit, a package-index probe, a phone sandbox that runs the whole analysis with iOS's restrictions in the tests, the build itself, an on-device self-test under Settings, and the simulator), their results so far, and the plan for a writing model on the phone. Not yet checked: `flet build` for iOS or Android (no Flutter, Xcode or phone in the build environment), and whether a scipy wheel exists for iOS (the analysis
-needs scipy; if there is none, its few signal functions have to be replaced by numpy ones). The screens were checked by rendering the real Flet client in a headless browser.
+The screens were checked by rendering the real Flet client in a headless browser.
 
 ## Folders
 
@@ -270,7 +252,7 @@ needs scipy; if there is none, its few signal functions have to be replaced by n
 |---|---|
 | `src/main.py` | the Flet app's entry point (`app/` in the package: screens, controller, theme) |
 | `src/maestro/` | the package: `preprocessing`, `audio`, `score`, `alignment`, `vision`, `assessment`, `reference`, `feedback`, `fusion` (outlined, not implemented yet), `app`, `utils` (see the header comment of each file) |
-| `src/scripts/` | command-line tools: `analyze.py`, `setup_viopose.py`, `convert_viopose.py`, `bench_pitch.py`, `tune_denoise.py`, `build_desktop.py`, `export_crepe_onnx.py`, `make_icon.py`, `ios_audit.py` |
+| `src/scripts/` | command-line tools: `analyze.py`, `setup_viopose.py`, `convert_viopose.py`, `bench_pitch.py`, `tune_denoise.py`, `build_desktop.py`, `export_crepe_onnx.py`, `make_icon.py` |
 | `src/training/` | (reserved for training scripts) |
 | `src/tests/` | the tests (`pytest`) |
 | `src/docs/` | longer documentation (visual analysis, VioPose, visual pitch) |

@@ -66,7 +66,7 @@ def _found(name, extra):
 
 
 def available(name):
-    """True if `name` ("ffmpeg" or "ffprobe") can be found (no exception): a phone has neither, and a WAV recording is still read without them."""
+    """True if `name` ("ffmpeg" or "ffprobe") can be found (no exception): used to tell the user what is missing."""
     return _found(name, tuple(_extra_dirs())) is not None
 
 

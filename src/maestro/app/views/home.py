@@ -1,7 +1,6 @@
-# The first screen (new file): choose or record the playing, choose or scan the score, analyse.
+# The first screen: choose or record the playing, choose the score, optionally a professional recording, analyse.
 #
-# What is offered follows what this device can do (utils/capabilities.py): on a phone, where there is no ffmpeg, the take is recorded as audio (WAV) and
-# the score must be MusicXML or MIDI; on a computer with ffmpeg, Audiveris and VioPose everything is offered.
+# What is offered follows what is installed (utils/capabilities.py): PDF and image scores need Audiveris, and what is missing is said on this screen.
 import flet as ft
 
 from maestro.app import theme, widgets as w
@@ -31,15 +30,13 @@ def chosen(icon, name, on_clear):
                         padding=ft.Padding.only(left=14, right=4, top=2, bottom=2), border_radius=16, bgcolor=ft.Colors.with_opacity(0.12, theme.GOOD))
 
 
-def take_card(app, caps):
+def take_card(app):
     c = app.controller
     if c.video:
         inner = chosen(ft.Icons.AUDIOTRACK, c.video.replace("\\", "/").rsplit("/", 1)[-1], lambda e: (c.set_video(None), app.home()))
     else:
-        subtitle = "Film yourself with the camera and microphone" if caps["ffmpeg"] else "Record with the microphone (WAV)"
-        inner = ft.Column([w.option(ft.Icons.MIC, "Record now", subtitle, lambda e: app.run(app.record_take)),
-                           w.option(ft.Icons.FOLDER_OPEN, "Choose a recording", "A WAV, MP3, MP4 or MOV file" if caps["ffmpeg"] else "A WAV file (other formats need ffmpeg)",
-                                    lambda e: app.run(app.pick_video))], spacing=10)
+        inner = ft.Column([w.option(ft.Icons.MIC, "Record now", "Record with the microphone", lambda e: app.run(app.record_take)),
+                           w.option(ft.Icons.FOLDER_OPEN, "Choose a recording", "A WAV, MP3, MP4 or MOV file", lambda e: app.run(app.pick_video))], spacing=10)
     return w.card(ft.Column([w.section("1  Your playing", ft.Icons.HEARING), inner], spacing=14))
 
 
@@ -48,43 +45,39 @@ def score_card(app, caps):
     if c.score:
         inner = chosen(ft.Icons.QUEUE_MUSIC, c.score.replace("\\", "/").rsplit("/", 1)[-1], lambda e: (c.set_score(None), app.home()))
     else:
-        can_scan = caps["scan_cleaner"] and caps["scan_reader"]
-        scan_hint = ("Photograph each page" if can_scan else
-                     "Needs the music reader (Audiveris), which this device does not have: use a MusicXML or MIDI file" if caps["scan_cleaner"] else "Needs Pillow")
-        inner = ft.Column([w.option(ft.Icons.DOCUMENT_SCANNER, "Scan the sheet music", scan_hint, lambda e: app.run(app.scan_score), enabled=can_scan),
-                           w.option(ft.Icons.FOLDER_OPEN, "Choose a score file", "MusicXML, MIDI" + (", PDF or image" if caps["scan_reader"] else ""),
-                                    lambda e: app.run(app.pick_score))], spacing=10)
+        inner = w.option(ft.Icons.FOLDER_OPEN, "Choose a score file", "MusicXML, MIDI" + (", PDF or image" if caps["scan_reader"] else " (PDF and image scores need Audiveris)"),
+                         lambda e: app.run(app.pick_score))
     return w.card(ft.Column([w.section("2  The score", ft.Icons.LIBRARY_MUSIC), inner], spacing=14))
 
 
-def reference_card(app, caps):
+def reference_card(app):
     """An optional professional recording of the same piece: the report then shows how the student's playing differs, the soloist's own choices marked as choices."""
     c = app.controller
     if c.reference:
         inner = chosen(ft.Icons.WORKSPACE_PREMIUM, c.reference.replace("\\", "/").rsplit("/", 1)[-1], lambda e: (c.set_reference(None), app.home()))
     else:
         inner = ft.Column([w.muted("The report then shows how your playing differs from theirs, bar by bar. Their choices are shown as choices, not as the answer.", 12),
-                           w.option(ft.Icons.WORKSPACE_PREMIUM, "Choose a professional recording", "A WAV, MP3, MP4 or MOV file of the same piece" if caps["ffmpeg"] else "A WAV file",
+                           w.option(ft.Icons.WORKSPACE_PREMIUM, "Choose a professional recording", "A WAV, MP3, MP4 or MOV file of the same piece",
                                     lambda e: app.run(app.pick_reference))], spacing=10)
     return w.card(ft.Column([w.section("3  A professional recording (optional)", ft.Icons.STAR_OUTLINE), inner], spacing=14))
 
 
-def device_card(caps):
-    """What this device cannot do, in one quiet card (nothing when everything works)."""
+def missing_card():
+    """What is not installed, in one quiet card (nothing when everything is)."""
     missing = [name for name, works, _ in capabilities.summary() if not works]
     if not missing:
         return None
-    return w.card(ft.Column([ft.Row([ft.Icon(ft.Icons.INFO_OUTLINE, size=18, color=theme.OK), ft.Text("On this device", weight=ft.FontWeight.W_600)], spacing=8),
-                             w.muted("Not available here: " + ", ".join(m.lower() for m in missing) + ". Maestro uses what the device can do instead; "
+    return w.card(ft.Column([ft.Row([ft.Icon(ft.Icons.INFO_OUTLINE, size=18, color=theme.OK), ft.Text("Not installed", weight=ft.FontWeight.W_600)], spacing=8),
+                             w.muted("Not available: " + ", ".join(m.lower() for m in missing) + ". Maestro uses what is installed instead; "
                                      "open Settings to see how to get the rest.", 12)], spacing=6), padding=16)
 
 
 def build(app):
     """The home screen as one control."""
     caps = capabilities.detect()
-    body = [take_card(app, caps), score_card(app, caps), reference_card(app, caps),
+    body = [take_card(app), score_card(app, caps), reference_card(app),
             w.primary_button("Analyze my playing", ft.Icons.AUTO_AWESOME, lambda e: app.run(app.start_analysis), enabled=app.controller.ready)]
-    note = device_card(caps)
+    note = missing_card()
     if note is not None:
         body.append(note)
     return ft.Column([hero(app), w.centered(ft.Column(body, spacing=16, horizontal_alignment=ft.CrossAxisAlignment.STRETCH))], scroll=ft.ScrollMode.AUTO, expand=True, spacing=0)

@@ -86,14 +86,3 @@ def make_run(capacity, provider):
 
     return run
 
-
-def make_infer(capacity, provider):
-    """A drop-in for torchcrepe.core.infer that runs the network on `provider`: infer(frames (N, 1024), model, device,
-    embed=False) -> torch tensor (N, 360). Builds the session now so that a problem shows up before the audio is processed."""
-    import torch
-    run = make_run(capacity, provider)
-
-    def infer(frames, model="full", device="cpu", embed=False):
-        return torch.from_numpy(run(frames.detach().cpu().numpy()))
-
-    return infer

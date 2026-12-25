@@ -1,5 +1,5 @@
 """The Flet app without a screen: the controller (analysis, feedback, chat), the views as control trees, and the App's actions against a stand-in page and
-stand-in camera, recorder and file picker. (No Flutter client runs here, so what is checked is the logic and the content of every screen, not pixels.)"""
+stand-in microphone and file picker. (No Flutter client runs here, so what is checked is the logic and the content of every screen, not pixels.)"""
 import asyncio
 import json
 import sys
@@ -10,18 +10,16 @@ from types import SimpleNamespace
 from unittest import mock
 
 import flet as ft
-import flet_permission_handler as fph
 
 from helpers import make_video, musicxml, synth, write_wav
 from minuet import MIDIS, minuet_musicxml, play_minuet
 from pose_fixture import minuet_notes, synth_pose
 from test_feedback import FakeOllama, GOOD_ANSWER
-from test_ondevice import photo
 from maestro.app import theme, widgets as w
 from maestro.app.app import App
 from maestro.app.controller import Controller, TAKE_MESSAGE, compare_takes
 from maestro.app.views import analyzing, home, report as report_view, settings as settings_view
-from maestro.app.views.capture import RecordSheet, ScanSheet, allowed, clock
+from maestro.app.views.capture import RecordSheet, clock
 from maestro.feedback import ollama, prompts
 from maestro.utils.errors import InputError
 from maestro.vision.pose_io import save_pose
@@ -104,14 +102,6 @@ class ControllerTests(WithApp):
         with self.assertRaises(InputError):
             self.controller.analyze(lambda info: None)
 
-    def test_a_take_from_the_camera_and_scanned_pages_become_the_chosen_files(self):
-        path = self.controller.save_take(b"RIFFxxxx", ".mp4")
-        self.assertEqual((self.controller.video, path.suffix), (str(path), ".mp4"))
-        scanned = self.controller.save_scan([photo(), photo()])
-        self.assertEqual((self.controller.score, scanned.suffix), (str(scanned), ".pdf"))
-        self.controller.set_video(None)
-        self.assertFalse(self.controller.ready)
-
     def test_feedback_and_the_chat_are_kept_on_the_report(self):
         take, score = files(self.d)
         self.controller.set_video(take)
@@ -129,16 +119,12 @@ class ControllerTests(WithApp):
         with self.assertRaisesRegex(ollama.LLMError, "got long"):
             self.controller.ask("one more")
 
-    def test_a_phone_without_a_writing_model_is_told_what_is_true(self):
+    def test_without_ollama_the_user_is_told_to_start_it(self):
         take, score = files(self.d)
         self.controller.set_video(take)
         self.controller.set_score(score)
         self.controller.analyze(lambda info: None)
-        caps = {"ffmpeg": False, "pitch_crepe": False, "pose": False, "scan_reader": False, "scan_cleaner": True, "mobile": True}
-        with mock.patch.object(ollama, "BASE_URL", "http://127.0.0.1:1"), mock.patch("maestro.utils.capabilities.detect", return_value=caps):
-            with self.assertRaisesRegex(ollama.LLMError, "this phone cannot run one yet"):
-                self.controller.write_feedback()
-        with mock.patch.object(ollama, "BASE_URL", "http://127.0.0.1:1"):                          # a computer is told to start Ollama
+        with mock.patch.object(ollama, "BASE_URL", "http://127.0.0.1:1"):
             with self.assertRaisesRegex(ollama.LLMError, "Ollama is not running"):
                 self.controller.write_feedback()
 
@@ -161,11 +147,11 @@ class ViewTests(WithApp):
     def app(self):
         return SimpleNamespace(controller=self.controller, run=lambda *a, **k: None, settings=lambda: None, home=lambda: None)
 
-    def test_home_offers_what_the_device_can_do_and_enables_analyze_only_when_ready(self):
+    def test_home_offers_what_is_installed_and_enables_analyze_only_when_ready(self):
         app = self.app()
         screen = home.build(app)
         text = w.texts(screen)
-        for expected in ("Feedback from a teacher who listens.", "Record now", "Choose a recording", "Scan the sheet music", "Choose a score file", "Analyze my playing"):
+        for expected in ("Feedback from a teacher who listens.", "Record now", "Choose a recording", "Choose a score file", "Analyze my playing"):
             self.assertIn(expected, text)
         analyze = next(c for c in w.walk(screen) if isinstance(c, ft.Container) and c.on_click is None and c.gradient and "Analyze my playing" in w.texts(c))
         self.assertEqual(analyze.opacity, 0.4)                                                    # dimmed and inert until both are chosen
@@ -177,14 +163,13 @@ class ViewTests(WithApp):
         self.assertNotIn("Record now", w.texts(home.build(app)))                                  # chosen files replace the choices
         self.assertIn("take.wav", w.texts(home.build(app)))
 
-    def test_a_phone_is_told_what_it_cannot_do_and_scanning_is_disabled_without_the_reader(self):
-        caps = {"ffmpeg": False, "pitch_crepe": False, "pose": False, "scan_reader": False, "scan_cleaner": True, "mobile": True}
+    def test_what_is_not_installed_is_said_and_pdf_scores_need_the_reader(self):
+        caps = {"ffmpeg": False, "pitch_crepe": False, "pose": False, "scan_reader": False}
         with mock.patch("maestro.utils.capabilities.detect", return_value=caps):
             text = w.texts(home.build(self.app()))
-        self.assertIn("On this device", text)
-        self.assertTrue(any("Not available here" in t and "body movement" in t for t in text))
-        self.assertIn("A WAV file (other formats need ffmpeg)", text)
-        self.assertTrue(any("music reader (Audiveris)" in t for t in text))
+        self.assertIn("Not installed", text)
+        self.assertTrue(any("Not available" in t and "body movement" in t for t in text))
+        self.assertTrue(any("need Audiveris" in t for t in text))
 
     def test_the_progress_screen_never_goes_back_and_eases_inside_a_stage(self):
         screen = analyzing.Analyzing()
@@ -200,22 +185,10 @@ class ViewTests(WithApp):
     def test_settings_show_the_model_the_downloads_and_the_device(self):
         state = self.controller.model_state()
         text = w.texts(settings_view.build(self.app(), state))
-        for expected in ("Written feedback", "Using llama3.2:3b.", "In use", "Download", "This device", "Any video or audio format"):
+        for expected in ("Written feedback", "Using llama3.2:3b.", "In use", "Download", "What is installed", "Any video or audio format"):
             self.assertIn(expected, text)
         stopped = w.texts(settings_view.build(self.app(), {"running": False, "model": None, "installed": [], "suggested": []}))
         self.assertIn("Ollama is not running", stopped)
-
-    def test_the_device_check_card_lists_what_worked_and_what_did_not(self):
-        from maestro.utils import selftest
-        results = [{"name": "Pitch tracker (YIN)", "ok": True, "core": True, "seconds": 0.1, "detail": "A4 found within 0.3 cents"},
-                   {"name": "Body movement (VioPose)", "ok": False, "core": False, "seconds": 0.0, "detail": "RuntimeError: VioPose is not installed"}]
-        text = w.texts(settings_view.build(self.app(), self.controller.model_state(), results))
-        for expected in ("Check this device", "Pitch tracker (YIN)", "A4 found within 0.3 cents", "RuntimeError: VioPose is not installed", "The core works here"):
-            self.assertIn(expected, text)
-        failing = results + [{"name": "Whole analysis of a piece", "ok": False, "core": True, "seconds": 1.0, "detail": "ImportError: scipy"}]
-        self.assertIn("Something the phone app needs does not work", w.texts(settings_view.build(self.app(), self.controller.model_state(), failing)))
-        self.assertNotIn("The core works here", w.texts(settings_view.build(self.app(), self.controller.model_state())))                # before it is run
-        self.assertTrue(selftest.core_ok(results) and not selftest.core_ok(failing))
 
     def test_report_screen_shows_scores_bars_events_and_a_chat(self):
         take, score = files(self.d)
@@ -267,10 +240,6 @@ class AppActions(WithApp):
         app.picker = SimpleNamespace(pick_files=lambda **kw: _result([]))                      # cancelled: nothing changes
         asyncio.run(app.pick_score())
         self.assertIsNone(self.controller.score)
-        app.picker = SimpleNamespace(pick_files=lambda **kw: _result([SimpleNamespace(path=None)]))
-        asyncio.run(app.pick_score())
-        self.assertIsNone(self.controller.score)
-        self.assertTrue(any(isinstance(d_, ft.SnackBar) for d_ in page.dialogs))                 # told to choose a file on the device
 
     def test_the_analysis_runs_behind_a_progress_screen_and_ends_on_the_report_with_the_feedback_started(self):
         page, app = self.make()
@@ -307,124 +276,58 @@ class AppActions(WithApp):
         calls = []
 
         class Recorder:
+            async def has_permission(self):
+                return True
+
             async def start_recording(self, output_path, configuration):
                 calls.append(("start", output_path, configuration.encoder.value))
 
             async def stop_recording(self):
                 calls.append(("stop",))
-                return str(self.path)
-        recorder = Recorder()
-        recorder.path = self.d / "take.wav"
-        write_wav(recorder.path, synth([(69, 0.2, 1.0)]))
-        app.permissions = SimpleNamespace(request=lambda p: _result(fph.PermissionStatus.GRANTED))
+                return calls[0][1]
         got = []
-        sheet = RecordSheet(app, False, got.append, recorder=recorder)
+        sheet = RecordSheet(app, got.append, recorder=Recorder())
         asyncio.run(sheet.open())
         self.assertEqual(page.dialogs, [sheet.dialog])
         asyncio.run(sheet.toggle())
-        self.assertEqual(calls[0][2], "wav")                                                      # WAV: readable without ffmpeg
+        self.assertEqual(calls[0][2], "wav")
         self.assertTrue(sheet.recording)
         asyncio.run(sheet.toggle())
-        self.assertEqual(got, [str(recorder.path)])
+        self.assertEqual(got, [calls[0][1]])
         self.assertEqual([c[0] for c in calls], ["start", "stop"])
+        asyncio.run(RecordSheet(app, got.append, recorder=Recorder()).toggle())                   # a second recording gets a file of its own
+        self.assertNotEqual(calls[2][1], calls[0][1])
 
-    def test_a_refused_permission_is_explained_and_nothing_opens(self):
+    def test_a_refused_microphone_is_explained_and_nothing_opens(self):
         page, app = self.make()
-        app.permissions = SimpleNamespace(request=lambda p: _result(fph.PermissionStatus.PERMANENTLY_DENIED))
-        asyncio.run(RecordSheet(app, False, lambda p: None).open())
+        recorder = SimpleNamespace(has_permission=lambda: _result(False))
+        asyncio.run(RecordSheet(app, lambda p: None, recorder=recorder).open())
         self.assertEqual([type(d_) for d_ in page.dialogs], [ft.SnackBar])
         self.assertIn("microphone", w.texts(page.dialogs[0].content)[0])
-        self.assertTrue(asyncio.run(allowed(SimpleNamespace(request=lambda p: _boom()), fph.Permission.CAMERA)))          # no permission system: fine
-
-    def test_video_recording_uses_the_camera_and_saves_the_bytes(self):
-        page, app = self.make()
-        app.permissions = SimpleNamespace(request=lambda p: _result(fph.PermissionStatus.GRANTED))
-        camera = FakeCamera(video=b"\x00\x00\x00\x18ftypmp42 video")
-        got = []
-        sheet = RecordSheet(app, True, got.append, camera=camera)
-        asyncio.run(sheet.open())
-        self.assertEqual(camera.initialized[0].lens_direction.value, "front")
-        asyncio.run(sheet.toggle())
-        asyncio.run(sheet.toggle())
-        self.assertEqual(Path(got[0]).suffix, ".mp4")
-        self.assertEqual(Path(got[0]).read_bytes(), camera.video)
-        self.assertEqual(self.controller.video, got[0])
-
-    def test_scanning_takes_photos_and_hands_over_one_cleaned_file(self):
-        page, app = self.make()
-        app.permissions = SimpleNamespace(request=lambda p: _result(fph.PermissionStatus.GRANTED))
-        camera = FakeCamera(picture=photo())
-        got = []
-        sheet = ScanSheet(app, got.append, camera=camera)
-        asyncio.run(sheet.open())
-        self.assertEqual(camera.initialized[0].lens_direction.value, "back")                      # the back camera for paper
-        self.assertTrue(sheet.use.disabled)
-        asyncio.run(sheet.shoot())
-        self.assertEqual((sheet.use.disabled, sheet.use.content), (False, "Use 1 page"))
-        asyncio.run(sheet.shoot())
-        self.assertEqual(sheet.use.content, "Use 2 pages")
-        asyncio.run(sheet.finish())
-        self.assertEqual(Path(got[0]).suffix, ".pdf")
-        self.assertEqual(self.controller.score, got[0])                                           # the controller made the file and chose it
-        self.assertTrue(Path(got[0]).is_file())
-
-    def test_the_device_check_runs_the_real_checks_and_shows_them(self):
-        page, app = self.make()
-        asyncio.run(app.device_check())
-        text = w.texts(page.controls[-1])
-        self.assertIn("Whole analysis of a piece", text)
-        self.assertIn("The core works here", text)
 
     def test_clock(self):
         self.assertEqual((clock(5), clock(65), clock(600)), ("0:05", "1:05", "10:00"))
-
-
-class FakeCamera:
-    def __init__(self, video=b"", picture=b""):
-        self.video, self.picture, self.initialized = video, picture, []
-
-    async def get_available_cameras(self):
-        return [SimpleNamespace(name="b", lens_direction=ft.Colors and __import__("flet_camera").CameraLensDirection.BACK),
-                SimpleNamespace(name="f", lens_direction=__import__("flet_camera").CameraLensDirection.FRONT)]
-
-    async def initialize(self, description, preset, enable_audio=True):
-        self.initialized.append(description)
-
-    async def start_video_recording(self):
-        pass
-
-    async def stop_video_recording(self):
-        return self.video
-
-    async def take_picture(self):
-        return self.picture
 
 
 async def _result(value):
     return value
 
 
-async def _boom():
-    raise RuntimeError("no permission system here")
-
-
 class Packaging(unittest.TestCase):
-    def test_the_entry_point_and_the_phone_requirements_are_in_place(self):
+    def test_the_entry_point_and_the_requirements_are_in_place(self):
         root = Path(__file__).resolve().parents[2]
         self.assertIn("ft.run(main)", (root / "src" / "main.py").read_text())
-        phone = (root / "src" / "requirements.txt").read_text()
-        for needed in ("numpy", "scipy", "Pillow", "flet-camera", "flet-audio-recorder", "flet-video"):
-            self.assertIn(needed, phone)
-        names = [line.split("#")[0].strip() for line in phone.splitlines() if line.split("#")[0].strip()]
-        for impossible in ("torch", "tensorflow", "librosa"):
-            self.assertNotIn(impossible, [n.split(">")[0].split(";")[0].strip() for n in names])
-        runtime = next(n for n in names if n.startswith("onnxruntime"))                  # on a computer only: a phone has no wheel for it
-        self.assertIn("sys_platform", runtime)
-        self.assertNotIn("ios", runtime)
+        needs = (root / "src" / "requirements.txt").read_text()
+        for needed in ("numpy", "scipy", "onnxruntime", "flet-audio-recorder", "flet-video"):
+            self.assertIn(needed, needs)
+        names = [line.split("#")[0].strip() for line in needs.splitlines() if line.split("#")[0].strip()]
+        for left_out in ("torch", "tensorflow", "librosa", "Pillow", "flet-camera"):
+            self.assertNotIn(left_out, [n.split(">")[0].split(";")[0].strip() for n in names])
         import tomllib
         config = tomllib.loads((root / "pyproject.toml").read_text())
         self.assertEqual(config["tool"]["flet"]["app"]["path"], "src")
-        self.assertIn("NSMicrophoneUsageDescription", config["tool"]["flet"]["ios"]["info"])
+        self.assertNotIn("ios", config["tool"]["flet"])
+        self.assertNotIn("android", config["tool"]["flet"])
         self.assertIn("app", config["project"]["optional-dependencies"])
 
 
@@ -457,14 +360,13 @@ class DesktopShell(unittest.TestCase):
     """The pieces of the Windows / macOS / Linux app that can be checked without building it (a build needs Flutter on each system)."""
     root = Path(__file__).resolve().parents[2]
 
-    def test_the_window_is_sized_on_a_computer_and_left_alone_elsewhere(self):
+    def test_the_window_is_sized_with_a_minimum(self):
         from maestro.app import app as app_module
-        for platform, sized in ((ft.PagePlatform.WINDOWS, True), (ft.PagePlatform.MACOS, True), (ft.PagePlatform.LINUX, True), (ft.PagePlatform.IOS, False),
-                                (ft.PagePlatform.ANDROID, False)):
-            page = SimpleNamespace(platform=platform, window=SimpleNamespace(width=None, height=None, min_width=None, min_height=None))
-            app_module.desktop_window(page)
-            self.assertEqual((page.window.width, page.window.height, page.window.min_width) if sized else page.window.width,
-                             (*app_module.DESKTOP_SIZE, app_module.DESKTOP_MIN[0]) if sized else None, platform)
+        page = SimpleNamespace(window=SimpleNamespace(width=None, height=None, min_width=None, min_height=None), services=[], run_task=lambda *a: None,
+                               controls=[], add=lambda *a: None, update=lambda: None, theme=None, dark_theme=None)
+        with mock.patch.object(app_module.theme, "apply"), mock.patch.object(app_module.App, "home"), mock.patch.object(app_module.App, "__init__", lambda self, p: None):
+            app_module.main(page)
+        self.assertEqual((page.window.width, page.window.height, page.window.min_width, page.window.min_height), (*app_module.WINDOW, *app_module.WINDOW_MIN))
 
     def test_the_icon_is_a_big_rounded_square_with_a_transparent_corner(self):
         from PIL import Image

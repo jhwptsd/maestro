@@ -3,7 +3,7 @@
 torchcrepe is a thin layer around the network: it frames the 16 kHz audio, normalises each frame, runs the network, masks the pitch bins outside the
 allowed range and decodes. Maestro already replaced its decoder (a Viterbi path refined to sub-bin precision, no dither), and the network runs through ONNX
 Runtime (crepe_onnx.py). This file does the rest in numpy, so a computer that has onnxruntime and the exported network needs neither PyTorch nor librosa (whose
-Viterbi was the other dependency): the installed desktop app is hundreds of megabytes smaller, and the same code is what a phone with an ONNX Runtime would use.
+Viterbi was the other dependency): the installed desktop app is hundreds of megabytes smaller.
 The tests check it against torchcrepe frame by frame. Constants are torchcrepe's.
 """
 import numpy as np

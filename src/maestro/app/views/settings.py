@@ -1,18 +1,15 @@
-# The settings screen (new file): the writing model (download or choose) and what this device can do.
+# The settings screen: the writing model (download or choose) and what is installed.
 import flet as ft
 
 from maestro.app import theme, widgets as w
-from maestro.utils import capabilities, selftest
+from maestro.utils import capabilities
 
 
 def model_card(app, state):
-    """The writing model: what is in use, what else is installed, and one-tap downloads of small models (they run on this device through Ollama)."""
-    if not state["running"] and state.get("device"):
-        return w.card(ft.Column([w.section("Written feedback", ft.Icons.AUTO_AWESOME),
-                                 w.muted(f"Using {state['model']}. It runs on this device: nothing is sent anywhere and nothing needs installing.", 13)], spacing=10))
+    """The writing model: what is in use, what else is installed, and one-tap downloads of small models (they run on this computer through Ollama)."""
     if not state["running"]:
         head = ft.Row([ft.Icon(ft.Icons.ERROR_OUTLINE, color=theme.OK), ft.Text("Ollama is not running", weight=ft.FontWeight.W_600)], spacing=8)
-        note = w.muted("The written feedback is made by a small model running on this device through Ollama (ollama.com). Install it and start it, then come back.", 12)
+        note = w.muted("The written feedback is made by a small model running on this computer through Ollama (ollama.com). Install it and start it, then come back.", 12)
         return w.card(ft.Column([w.section("Written feedback", ft.Icons.AUTO_AWESOME), head, note], spacing=12))
     rows = [w.muted(f"Using {state['model']}." if state["model"] else "No model downloaded yet: choose one below.", 13)]
     installed = {m["id"] for m in state["installed"]}
@@ -26,33 +23,15 @@ def model_card(app, state):
     return w.card(ft.Column([w.section("Written feedback", ft.Icons.AUTO_AWESOME)] + rows, spacing=10))
 
 
-def device_card():
+def installed_card():
     rows = []
     for name, works, how in capabilities.summary():
         rows.append(ft.Row([ft.Icon(ft.Icons.CHECK_CIRCLE if works else ft.Icons.REMOVE_CIRCLE_OUTLINE, size=20, color=theme.GOOD if works else ft.Colors.OUTLINE),
                             ft.Column([ft.Text(name, weight=ft.FontWeight.W_600, size=14), w.muted("Works" if works else how, 12)], spacing=1, expand=True)],
                            spacing=12, vertical_alignment=ft.CrossAxisAlignment.START))
-    return w.card(ft.Column([w.section("This device", ft.Icons.PHONELINK_SETUP)] + rows, spacing=14))
+    return w.card(ft.Column([w.section("What is installed", ft.Icons.FACT_CHECK)] + rows, spacing=14))
 
 
-def check_card(app, results):
-    """"Check this device": a button that really tries each part on a tiny input, and what happened (the ground truth, where the list above is the expectation)."""
-    run = w.soft_button("Run the check" if results is None else "Run it again", ft.Icons.PLAY_ARROW_ROUNDED, lambda e: app.run(app.device_check))
-    rows = []
-    for r in results or []:
-        rows.append(ft.Row([ft.Icon(ft.Icons.CHECK_CIRCLE if r["ok"] else (ft.Icons.CANCEL if r["core"] else ft.Icons.REMOVE_CIRCLE_OUTLINE), size=20,
-                                    color=theme.GOOD if r["ok"] else (theme.BAD if r["core"] else ft.Colors.OUTLINE)),
-                            ft.Column([ft.Text(r["name"], weight=ft.FontWeight.W_600, size=14), w.muted(r["detail"], 12)], spacing=1, expand=True),
-                            w.muted(f"{r['seconds']} s", 11)], spacing=12, vertical_alignment=ft.CrossAxisAlignment.START))
-    if results:
-        verdict = selftest.core_ok(results)
-        rows += [w.pill("The core works here" if verdict else "Something the phone app needs does not work", theme.GOOD if verdict else theme.BAD),
-                 ft.ExpansionTile(title=ft.Text("Text to copy into a bug report", size=13),
-                                  controls=[ft.Container(ft.Text(selftest.as_text(results), selectable=True, size=11, font_family="monospace"), padding=12)])]
-    return w.card(ft.Column([w.section("Check this device", ft.Icons.FACT_CHECK), w.muted("Tries each part on a tiny example, here and now. Share the result if something fails.", 12), run] + rows,
-                            spacing=12))
-
-
-def build(app, state, results=None):
+def build(app, state):
     top = ft.Row([ft.IconButton(ft.Icons.ARROW_BACK, on_click=lambda e: app.home()), w.heading("Settings", 22)], spacing=4)
-    return ft.Column([w.centered(ft.Column([top, model_card(app, state), device_card(), check_card(app, results)], spacing=16, horizontal_alignment=ft.CrossAxisAlignment.STRETCH))], scroll=ft.ScrollMode.AUTO, expand=True)
+    return ft.Column([w.centered(ft.Column([top, model_card(app, state), installed_card()], spacing=16, horizontal_alignment=ft.CrossAxisAlignment.STRETCH))], scroll=ft.ScrollMode.AUTO, expand=True)

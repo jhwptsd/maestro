@@ -15,7 +15,6 @@
 # }
 # `duration` is in quarter notes. onset/offset (seconds) are added so that alignment can compare
 # against audio directly; they assume one constant tempo (the first tempo marking, default 120).
-import json
 from dataclasses import dataclass, asdict, field
 from typing import List, Optional, Tuple
 
@@ -50,13 +49,3 @@ class Score:
     tempo: float = 120.0                             # quarter notes per minute
     key_fifths: Optional[int] = None                 # key signature: +n sharps / -n flats, None if unknown
     time_signature: Optional[Tuple[int, int]] = None  # (beats, beat type), None if unknown
-
-    def to_json(self, **kw):
-        return json.dumps({"tempo": self.tempo, "key_fifths": self.key_fifths, "time_signature": self.time_signature,
-                           "notes": [n.to_dict() for n in self.notes]}, **kw)
-
-    @classmethod
-    def from_json(cls, text):
-        d = json.loads(text)
-        ts = d.get("time_signature")
-        return cls([Note(**n) for n in d["notes"]], d["tempo"], d.get("key_fifths"), tuple(ts) if ts else None)
