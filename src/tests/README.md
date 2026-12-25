@@ -12,7 +12,7 @@ pose model.
 |---|---|
 | `test_audio.py`, `test_crepe_backend.py`, `test_pitch_speed.py` | pitch backends, transcription, onsets |
 | `test_device.py` | device choice (any GPU, else CPU), CREPE through ONNX Runtime (matches PyTorch, falls back cleanly) |
-| `test_app.py` | the Flet app without a screen: the controller (analysis, feedback, chat), every screen as a control tree, the app's actions against a stand-in page, microphone and file picker, the report data, the desktop packaging files, the optional professional recording, and playing again (new takes compared with the one before) |
+| `test_app.py` | the Flet app without a screen: the controller (analysis, feedback, chat), pieces kept between runs, every screen as a control tree (sidebar, new piece, piece with its take selector, settings), the app's actions against a stand-in page, microphone and file picker, the report data, the desktop packaging files, and new takes (compared with the one before, each with its own conversation) |
 | `test_wav_and_capabilities.py` | WAV and webm recordings (decoded through ffmpeg), the capability check |
 | `test_reference.py` | the professional reference: file loading, clipping to the student's bars, isolating the soloist from an "orchestra", camera gaps, the baseline with its interpretive choices, the comparison as events in the synthesis and the digest, |
 | `test_feedback.py` | the written feedback: the local Ollama client (against a local fake), model fallback, the saved model choice, the digest, the generator and its bar check, the chat |

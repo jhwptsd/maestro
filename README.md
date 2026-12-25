@@ -152,7 +152,7 @@ and bar check, `feedback/chat.py` the conversation, `feedback/settings.py` the s
 ### Professional reference (`maestro/reference/`)
 
 Compare your playing with a professional's, without treating the professional as an answer key. Choose a recording (an audio or video
-file) on the app's home screen (step 3), or give it with `analyze.py ... --reference FILE` or `analyze(..., reference=...)`; the differences appear among the report's events and in the written feedback. (Links such as YouTube are not supported: download the recording and give its file.)
+file) on the app's new-piece screen (step 3), or give it with `analyze.py ... --reference FILE` or `analyze(..., reference=...)`; the differences appear among the report's events and in the written feedback. (Links such as YouTube are not supported: download the recording and give its file.)
 
 1. **Load** (`load_video.py`): any audio or video file ffmpeg reads (recordings over an hour are refused). Respect the copyright of the recording.
 2. **Clip** (`process.py`): the recording is aligned with the score and cut, audio and video, to **the bars you played** (plus a short lead-in and tail),
@@ -208,11 +208,18 @@ causes come from the measured features inside each window. It is zero-shot and c
 
 ## The app (Flet)
 
-`src/main.py` is the app: a desktop app for Windows, macOS and Linux, built with [Flet](https://flet.dev) (Flutter underneath). It lets you choose or **record** (microphone) your playing, choose the score, a progress ring while it analyses, then a report with score rings,
-the recording, the written feedback in a teacher's own words, a chat, a bar-by-bar strip and the most important moments (tap one to hear it). The look follows the device's light or dark setting.
+`src/main.py` is the app: a desktop app for Windows, macOS and Linux, built with [Flet](https://flet.dev) (Flutter underneath), laid out like a chat app.
 
-- **A professional recording (optional)** can be chosen on the home screen (step 3): the report then lists how your playing differs from theirs among its events and the teacher talks about it (see "Professional reference"). It is a file, not a link.
-- **Play it again.** In the conversation, "Play it again" records or chooses a new take of the same piece. It is analysed (with a progress window), added as Take 2, 3 ... (chips at the top switch the screen between them), and the teacher is told how it compares with the take before - what is resolved, improved, worse, unchanged or new, and how the scores moved - so it answers like someone who has just heard you try the advice. The professional comparison is made for the first take only.
+- **Sidebar (left):** *New piece*, the list of your pieces (newest first, with takes and latest score; the menu on a piece deletes it) and Settings. Pieces are kept between runs
+  (`pieces/` in the config folder, `MAESTRO_CONFIG` moves it).
+- **New piece:** record yourself with the microphone or choose a recording, choose the score (MusicXML, MIDI; PDF or image with Audiveris), optionally a **professional recording**
+  (a file, not a link): the report then lists how your playing differs from theirs among its events and the teacher talks about it (see "Professional reference"). *Analyze* shows a progress ring.
+- **A piece:** the header names it and, from the second take on, has a **selector between the takes** (Take 1, Take 2 ...). Each take shows its scores, its recording (tap a bar or a
+  moment under *Bars and moments* to hear it) and its own thread: take 1 opens with the teacher's written feedback in their own words; a later take opens with how it compares with the
+  take before - what is resolved, improved, worse, unchanged or new, and how the scores moved - and the teacher answers like someone who has just heard you try the advice (the
+  professional comparison is made for the first take only). Questions are asked about the take on screen.
+- **The bar at the bottom** is the conversation: type a question, or press **+** to add a new take by uploading a recording or recording with the microphone. It is analysed
+  (with a progress window), added as the next take, and the teacher comments on it.
 
 ```bash
 pip install -e ".[app]"                # (setup.sh / setup.ps1 install it)
@@ -220,7 +227,7 @@ flet run src/main.py                   # a desktop window
 flet build windows|macos|linux         # an installable desktop app: needs the Flutter SDK; settings are in pyproject.toml [tool.flet]
 ```
 
-`app/controller.py` holds the logic without any screen code, `app/views/` the screens (home, progress, report, settings, the microphone sheet), `app/theme.py`
+`app/controller.py` holds the logic without any screen code (pieces, takes, conversations), `app/views/` the screens (sidebar, new piece, piece, progress, settings, the microphone sheet), `app/theme.py`
 and `app/widgets.py` the look, `app/report_data.py` what the report takes from an analysis.
 
 ### The Windows, macOS and Linux app

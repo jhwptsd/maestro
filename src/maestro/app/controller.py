@@ -1,12 +1,15 @@
-# The app's logic, without any user-interface code (new file).
+# The app's logic, without any user-interface code.
 #
 # The Flet views (app/views/) only show and collect; everything that does work lives here so it can be tested without a screen and reused by any front
-# end: choosing the recording and the score, running the analysis with progress, the written feedback and the chat, and the writing model's status.
-# Every method that takes time BLOCKS; the views run them off the interface thread (page.run_thread).
-# `Controller(storage)` keeps its files in `storage` (the installed app's own temporary folder, which Flet gives in FLET_APP_STORAGE_TEMP).
+# end: choosing the recording and the score, running the analysis with progress, the pieces and their takes, the written feedback and the chat, and the writing
+# model's status. Every method that takes time BLOCKS; the views run them off the interface thread.
+# A *piece* is one score the student works on: its takes (each an analysed playing) and one conversation per take. Pieces are kept as JSON beside their
+# analysed media in `Controller(storage)` (default: `pieces/` in the config folder), so the list in the sidebar survives restarts.
+import json
 import os
 import shutil
-import tempfile
+import time
+import uuid
 from pathlib import Path
 
 from maestro import analyze
@@ -16,7 +19,7 @@ from maestro.utils import capabilities
 from maestro.utils.errors import InputError
 from maestro.utils.progress import Tracker
 
-MAX_QUESTIONS = 20               # chat questions per report
+MAX_QUESTIONS = 20               # chat questions per take
 
 
 MIN_SEVERITY = 0.2               # a problem smaller than this is not worth saying was fixed, or new
@@ -53,35 +56,100 @@ def compare_takes(before, after):
 
 
 class Take:
-    """One analysed playing of the piece."""
+    """One analysed playing of the piece, with the conversation about it. `follow_up`: how it compares with the take before (compare_takes; None for the first),
+    `changes`: the same as [(skill, score before, score after)] for the card on screen, `chat`: what the model sees ([{"role", "content"}]), `log`: what the screen
+    shows ([{"kind": "me" | "ai", "text"}])."""
 
-    def __init__(self, data, digest, media, kind, label):
+    def __init__(self, data, digest, media, kind, label, follow_up=None, changes=(), chat=None, log=None):
         self.data, self.digest, self.media, self.kind, self.label = data, digest, media, kind, label
+        self.follow_up, self.changes, self.chat, self.log = follow_up, [list(c) for c in changes], chat or [], log or []
 
 
 class Report:
-    """The analysis of a piece and the conversation about it. `takes`: the first playing and any the student plays afterwards (`index` is the one on screen);
-    `data`, `digest`, `media` and `kind` are those of the take on screen. `feedback` is the teacher's first words (on take 1), `chat` the messages the model sees,
-    `log` what the screen shows (bubbles, and a card for every new take), `follow_up` how the latest take compares with the one before it."""
+    """The analysis of a piece: its `takes` (`index` is the one on screen; `data`, `digest`, `media`, `kind` and `take` are that take's) and `feedback`, the teacher's
+    first words about take 1 (the context of every later answer)."""
 
-    def __init__(self, data, digest, media, kind):
-        self.takes = [Take(data, digest, media, kind, "Take 1")]
+    def __init__(self, data=None, digest=None, media=None, kind=None):
+        self.takes = [Take(data, digest, media, kind, "Take 1")] if data is not None else []
         self.index = 0
-        self.feedback, self.chat, self.log, self.follow_up = None, [], [], None
+        self.feedback = None
 
-    data = property(lambda self: self.takes[self.index].data)
-    digest = property(lambda self: self.takes[self.index].digest)
-    media = property(lambda self: self.takes[self.index].media)
-    kind = property(lambda self: self.takes[self.index].kind)
+    take = property(lambda self: self.takes[self.index])
+    data = property(lambda self: self.take.data)
+    digest = property(lambda self: self.take.digest)
+    media = property(lambda self: self.take.media)
+    kind = property(lambda self: self.take.kind)
+
+
+class Piece:
+    """A score being worked on, with its report. `reference` is the professional recording it was compared with, if any."""
+
+    def __init__(self, title, score, reference, report, id=None, created=None):
+        self.id, self.created = id or uuid.uuid4().hex[:10], created or time.time()
+        self.title, self.score, self.reference, self.report = title, score, reference, report
+
+    def to_dict(self):
+        r = self.report
+        return {"id": self.id, "created": self.created, "title": self.title, "score": self.score, "reference": self.reference,
+                "report": {"index": r.index, "feedback": r.feedback, "takes": [vars(t) for t in r.takes]}}
+
+    @classmethod
+    def from_dict(cls, d):
+        report = Report()
+        report.index, report.feedback = d["report"]["index"], d["report"]["feedback"]
+        report.takes = [Take(**t) for t in d["report"]["takes"]]
+        return cls(d["title"], d["score"], d["reference"], report, d["id"], d["created"])
+
+
+def title_of(score_path):
+    """A readable name for a piece from its score file: 'bach_minuet-in-g.musicxml' -> 'Bach minuet in g'."""
+    name = Path(score_path).stem.replace("_", " ").replace("-", " ").strip()
+    return name[:1].upper() + name[1:] if name else "Untitled piece"
 
 
 class Controller:
     def __init__(self, storage=None):
-        self.storage = Path(storage or os.environ.get("FLET_APP_STORAGE_TEMP") or tempfile.mkdtemp(prefix="maestro_app_"))
+        self.storage = Path(storage) if storage else settings.config_dir() / "pieces"
         self.storage.mkdir(parents=True, exist_ok=True)
-        self.video = self.score = self.reference = None          # paths chosen or recorded (the reference is an optional professional recording)
-        self.report = None
-        self._runs = 0
+        self.video = self.score = self.reference = None          # the files chosen or recorded for the next analysis (the reference is an optional professional recording)
+        self.pieces, self.piece = self._load(), None             # all pieces, newest first; the one on screen
+
+    @property
+    def report(self):
+        return self.piece.report if self.piece else None
+
+    # ---- the pieces ---------------------------------------------------------------------------------------------------
+    def _load(self):
+        pieces = []
+        for f in self.storage.glob("*/piece.json"):
+            try:
+                pieces.append(Piece.from_dict(json.loads(f.read_text(encoding="utf-8"))))
+            except (OSError, ValueError, KeyError, TypeError):    # a damaged piece is left out, not allowed to stop the app
+                continue
+        return sorted(pieces, key=lambda p: -p.created)
+
+    def _save(self, piece):
+        folder = self.storage / piece.id
+        folder.mkdir(parents=True, exist_ok=True)
+        tmp = folder / "piece.json.tmp"
+        tmp.write_text(json.dumps(piece.to_dict(), ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, folder / "piece.json")                    # never a half-written file
+
+    def open_piece(self, piece_id):
+        self.piece = next((p for p in self.pieces if p.id == piece_id), None)
+        return self.piece
+
+    def new_piece(self):
+        """Back to the empty form for the next piece."""
+        self.piece = self.video = self.score = self.reference = None
+
+    def delete_piece(self, piece_id):
+        piece = next((p for p in self.pieces if p.id == piece_id), None)
+        if piece:
+            self.pieces.remove(piece)
+            shutil.rmtree(self.storage / piece.id, ignore_errors=True)
+            if self.piece is piece:
+                self.piece = None
 
     # ---- choosing what to analyse -------------------------------------------------------------------------------------
     def set_video(self, path):
@@ -99,35 +167,39 @@ class Controller:
 
     # ---- analysis -----------------------------------------------------------------------------------------------------
     def analyze(self, on_progress):
-        """Analyse the chosen recording against the chosen score -> Report (also self.report). on_progress({"stage", "label", "fraction",
+        """Analyse the chosen recording against the chosen score -> the new Piece (also self.piece, first in `pieces`). on_progress({"stage", "label", "fraction",
         "ceiling", ...}) is called as the stages go (utils/progress.Tracker). Raises InputError for unusable files (the message is for the user)."""
         if not self.ready:
             raise InputError("Choose a recording and a score first.")
-        self._runs += 1
-        work = self.storage / f"run{self._runs}"
-        shutil.rmtree(work, ignore_errors=True)
-        self.report = Report(*self._analyze(self.video, work, on_progress, self.reference))
-        return self.report
+        piece = Piece(title_of(self.score), self.score, self.reference, Report())
+        work = self.storage / piece.id / "take1"
+        piece.report = Report(*self._analyze(self.video, self.score, work, on_progress, self.reference))
+        self.pieces.insert(0, piece)
+        self.piece = piece
+        self.video = self.score = self.reference = None
+        self._save(piece)
+        return piece
 
     def add_take(self, path, on_progress):
-        """The student played again: analyse `path` against the same score and add it to the report as the next take -> the Take. Works out how it compares with the
-        take before (report.follow_up) and puts a card for it in the log. InputError for an unusable file. (The professional comparison is made for the first take only.)"""
-        report = self.report
-        self._runs += 1
-        work = self.storage / f"run{self._runs}"
-        shutil.rmtree(work, ignore_errors=True)
-        take = Take(*self._analyze(path, work, on_progress), f"Take {len(report.takes) + 1}")
-        report.follow_up = compare_takes(report.takes[-1].data, take.data)
+        """The student played again: analyse `path` against the piece's score and add it as the next take, which becomes the one on screen -> the Take. Works out how it
+        compares with the take before. InputError for an unusable file. (The professional comparison is made for the first take only.)"""
+        piece = self.piece
+        report = piece.report
+        work = self.storage / piece.id / f"take{len(report.takes) + 1}"
+        take = Take(*self._analyze(path, piece.score, work, on_progress), f"Take {len(report.takes) + 1}")
+        take.follow_up = compare_takes(report.takes[-1].data, take.data)
+        before, after = take.follow_up["scores"]["before"], take.follow_up["scores"]["after"]
+        take.changes = [[m, before[m], after[m]] for m in after if m in before and m != "overall"]
         report.takes.append(take)
-        before, after = report.follow_up["scores"]["before"], report.follow_up["scores"]["after"]
-        report.log.append({"kind": "take", "index": len(report.takes) - 1, "label": take.label,
-                           "changes": [(m, before[m], after[m]) for m in after if m in before and m != "overall"]})
+        report.index = len(report.takes) - 1
+        self._save(piece)
         return take
 
-    def _analyze(self, recording, work, on_progress, reference=None):
-        """Analyse one recording against the chosen score -> (data, digest, media path, kind), with progress (the reference stage only when there is one)."""
+    def _analyze(self, recording, score, work, on_progress, reference=None):
+        """Analyse one recording against a score -> (data, digest, media path, kind), with progress (the reference stage only when there is one)."""
+        shutil.rmtree(work, ignore_errors=True)
         tracker = Tracker(lambda info: info["stage"] != "done" and on_progress(info), skip=("neural",) if reference else ("neural", "reference"))     # (analyze's own "done" comes before the report is built)
-        perf = analyze(recording, self.score, work, pitch_backend=capabilities.pitch_backend(), progress=tracker, reference=reference)
+        perf = analyze(recording, score, work, pitch_backend=capabilities.pitch_backend(), progress=tracker, reference=reference)
         tracker("report")
         media, kind = media_source(perf)
         digest = prompts.build_digest(perf)
@@ -136,24 +208,30 @@ class Controller:
 
     # ---- the writing model ----------------------------------------------------------------------------------------------
     def write_feedback(self):
-        """Written feedback for the current report (kept on it) -> its text. ollama.LLMError (readable) if the model is not available."""
+        """Written feedback for the current piece (kept on it) -> its text. ollama.LLMError (readable) if the model is not available."""
         report = self.report
         report.feedback = generator.feedback_from_digest(report.takes[0].digest)
+        self._save(self.piece)
         return report.feedback
 
-    def ask(self, question):
-        """One chat turn about the current report -> the reply text (kept in report.chat). ollama.LLMError if it cannot be answered."""
+    def ask(self, question, shown=True):
+        """One chat turn about the take on screen -> the reply text (kept on the take). `shown=False` keeps the question out of the screen's log (the standing question
+        asked when a new take arrives). ollama.LLMError if it cannot be answered."""
         report = self.report
-        if len(report.chat) >= 2 * MAX_QUESTIONS:
+        take = report.take
+        if len(take.chat) >= 2 * MAX_QUESTIONS:
             raise ollama.LLMError("This conversation has got long: start a new one.")
-        answer = chat.reply(report.takes[-1].digest, report.feedback, report.chat, question, follow_up=report.follow_up)
-        report.chat += [{"role": "user", "content": question.strip()}, {"role": "assistant", "content": answer["reply"]}]
-        report.log += [{"kind": "me", "text": question.strip()}, {"kind": "ai", "text": answer["reply"]}]
+        answer = chat.reply(take.digest, report.feedback, take.chat, question, follow_up=take.follow_up)
+        take.chat += [{"role": "user", "content": question.strip()}, {"role": "assistant", "content": answer["reply"]}]
+        take.log += ([{"kind": "me", "text": question.strip()}] if shown else []) + [{"kind": "ai", "text": answer["reply"]}]
+        self._save(self.piece)
         return answer["reply"]
 
     def new_conversation(self):
+        """Forget the conversation about the take on screen."""
         if self.report:
-            self.report.chat, self.report.log = [], []
+            self.report.take.chat, self.report.take.log = [], []
+            self._save(self.piece)
 
     @staticmethod
     def model_state():

@@ -1,8 +1,8 @@
-# The Flet app itself (new file): the page, the navigation between screens, and the actions the screens trigger.
+# The Flet app itself: the page, the navigation between screens, and the actions the screens trigger.
 #
 # `main(page)` is what Flet calls. `App` owns the page, the Controller (the logic) and the services (file picker, microphone); the views in
 # views/ are built from it and call back into it (`app.run(action)` runs an async action on the event loop or a plain one in a thread, so nothing slow
-# ever runs on the interface). One screen is on the page at a time; navigating is replacing it.
+# ever runs on the interface). The page is the sidebar (the pieces) beside one screen; navigating is replacing the screen.
 import asyncio
 import inspect
 import os
@@ -12,9 +12,9 @@ import flet_audio_recorder as far
 
 from maestro.app import theme, widgets as w
 from maestro.app.controller import Controller
-from maestro.app.views import analyzing, home, settings
+from maestro.app.views import analyzing, home, settings, sidebar
 from maestro.app.views.capture import RecordSheet
-from maestro.app.views.report import Report
+from maestro.app.views.report import PieceView
 from maestro.utils import capabilities
 from maestro.utils.errors import InputError, ToolMissingError
 
@@ -32,13 +32,13 @@ class App:
         """Run an action off the interface: a coroutine function on the event loop, a plain function in a thread."""
         return self.page.run_task(action, *args) if inspect.iscoroutinefunction(action) else self.page.run_thread(action, *args)
 
-    def show(self, screen):
-        """Put `screen` on the page in place of the current one."""
+    def show(self, screen, active="new"):
+        """Put `screen` on the page, beside the sidebar, in place of the current one. `active`: "new", "settings" or a piece's id (what the sidebar marks)."""
         if self.report_view:
             self.report_view.alive = False
             self.report_view = None
         self.page.controls.clear()
-        self.page.add(ft.SafeArea(screen, expand=True))
+        self.page.add(ft.SafeArea(ft.Row([sidebar.build(self, active), ft.Container(screen, expand=True)], spacing=0, expand=True), expand=True))
         self.page.update()
 
     def toast(self, message, error=False):
@@ -46,20 +46,38 @@ class App:
 
     # ---- screens ------------------------------------------------------------------------------------------------------
     def home(self):
+        """The new-piece form (what has been chosen so far is kept)."""
         self.show(home.build(self))
 
+    def new_piece(self):
+        self.controller.new_piece()
+        self.home()
+
+    def open_piece(self, piece_id):
+        if self.controller.open_piece(piece_id):
+            self.report()
+
+    async def delete_piece(self, piece_id):
+        await asyncio.to_thread(self.controller.delete_piece, piece_id)
+        if self.controller.piece:
+            self.report()
+        else:
+            self.home()
+
+    def show_take(self, index):
+        self.controller.report.index = index
+        self.report()
+
     async def settings_screen(self):
-        self.show(settings.build(self, await asyncio.to_thread(self.controller.model_state)))
+        self.show(settings.build(self, await asyncio.to_thread(self.controller.model_state)), "settings")
 
     def settings(self):
         self.run(self.settings_screen)
 
-    def report(self, index=None):
-        """The report of the analysis just made (or of take `index` of it); the feedback starts being written as it opens."""
-        if index is not None:
-            self.controller.report.index = index
-        view = Report(self, self.controller.report)
-        self.show(view.control)                                  # (leaving a report marks it as gone, so the new view is set after)
+    def report(self):
+        """The piece on screen, at its current take; the feedback starts being written as it opens (nothing is written again once it exists)."""
+        view = PieceView(self, self.controller.piece)
+        self.show(view.control, self.controller.piece.id)          # (leaving a screen marks its view as gone, so the new one is set after)
         self.report_view = view
         self.run(view.write_feedback)
 
@@ -82,28 +100,15 @@ class App:
         self.home()
 
     async def record_take(self, done=None):
-        """Record with the microphone. `done(path)` gets the file (default: it becomes the recording and the home screen is shown again)."""
+        """Record with the microphone. `done(path)` gets the file (default: it becomes the recording and the new-piece screen is shown again)."""
         if done is None:
             def done(path):
                 self.controller.set_video(path)
                 self.home()
         await RecordSheet(self, done).open()
 
-    async def retake(self):
-        """"Play it again": ask whether to record or to choose a file, then analyse the new take and let the teacher comment on it."""
-        def choose(action, *args):
-            def click(e):
-                self.page.pop_dialog()
-                self.run(action, *args)
-            return click
-        self.page.show_dialog(ft.AlertDialog(title=ft.Text("Play it again"), content=ft.Container(ft.Column([
-            w.muted("Play the same piece once more with the advice in mind. Your teacher will hear what changed.", 13),
-            w.option(ft.Icons.MIC, "Record now", "Use the microphone", choose(self.record_take, self.new_take)),
-            w.option(ft.Icons.FOLDER_OPEN, "Choose a recording", "A file of the new take", choose(self.pick_take))], spacing=10), width=420),
-            actions=[ft.TextButton("Cancel", on_click=lambda e: self.page.pop_dialog())]))
-
     def new_take(self, path):
-        """A new take is ready (recorded or chosen): analyse it."""
+        """A new take is ready (uploaded or recorded): analyse it."""
         self.run(self.add_take, path)
 
     async def pick_take(self):
@@ -138,8 +143,8 @@ class App:
             return self.toast(f"Something went wrong: {e}", error=True)
         running = False
         self.page.pop_dialog()
-        if self.report_view:
-            await self.report_view.took_again()
+        self.report()                                                 # the new take is the one on screen
+        await self.report_view.new_take_reply()
 
     async def use_model(self, model):
         try:
