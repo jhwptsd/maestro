@@ -1,4 +1,5 @@
-"""CLI: python src/scripts/analyze.py VIDEO SCORE [OUT_DIR] [--pitch-backend NAME]."""
+"""CLI: python src/scripts/analyze.py VIDEO SCORE [OUT_DIR] [--pitch-backend NAME]: analyse a recording and write assessment.json (every event), feedback.json
+and, with --reference, reference.json into OUT_DIR. (The app, src/main.py, is the interface for people.)"""
 import argparse
 import json
 import sys
@@ -6,11 +7,10 @@ from pathlib import Path
 
 from maestro import analyze
 from maestro.audio.pitch import DEFAULT_PITCH_BACKEND, list_pitch_backends
-from maestro.gui.report import build_page, copy_media
 from maestro.feedback.generator import generate_feedback
-from maestro.feedback import settings
+from maestro.reference.process import reference_summary
 from maestro.utils.progress import Tracker
-from maestro.feedback.providers import PROVIDERS as PROVIDER_NAMES, LLMError
+from maestro.feedback.ollama import LLMError
 from maestro.utils.errors import InputError, ToolMissingError
 
 
@@ -28,11 +28,14 @@ def main():
     parser.add_argument("--crepe-model", choices=("tiny", "full"), default="full")
     parser.add_argument("--neural", choices=("clap",), default=None,
                         help="add the pretrained CLAP tone/expression judgement (needs transformers + torch)")
-    parser.add_argument("--feedback", choices=tuple(PROVIDER_NAMES), default=None,
-                        help="write feedback with this provider (default: the one connected in the GUI or through an API key variable "
-                             "such as ANTHROPIC_API_KEY, if any); only a summary of numbers is sent")
-    parser.add_argument("--no-feedback", action="store_true", help="do not write AI feedback even if a provider is connected")
-    parser.add_argument("--model", default=None, help="model for --feedback (default: the provider's default or the saved choice)")
+    parser.add_argument("--reference", default=None, metavar="FILE",
+                        help="a professional recording to compare with (clipped to the bars you played, soloist isolated; see the README)")
+    parser.add_argument("--reference-pose", default=None, metavar="POSE_JSON",
+                        help="a saved pose.json of the clipped reference video, instead of running VioPose on it")
+    parser.add_argument("--separate", action="store_true", help="with --reference: remove drums, bass and vocals first with Demucs (pip install demucs)")
+    parser.add_argument("--no-feedback", action="store_true",
+                        help="do not write feedback (by default a small local model through Ollama writes it, if Ollama is running)")
+    parser.add_argument("--model", default=None, help="local model for the feedback (default: the saved choice or the best installed)")
     args = parser.parse_args()
 
     pitch_options = {}
@@ -51,21 +54,25 @@ def main():
             pitch_options=pitch_options,
             neural=args.neural,
             progress=Tracker(lambda info: print(f"[{info['fraction']:4.0%}] {info['label']}", file=sys.stderr, flush=True),
-                             skip=() if args.neural else ("neural",)),
+                             skip=tuple(n for n, wanted in (("neural", args.neural), ("reference", args.reference)) if not wanted)),
+            reference=args.reference,
+            reference_options={"pose_file": args.reference_pose, "separate": args.separate},
         )
     except (InputError, ToolMissingError, ImportError, ValueError) as exc:
         parser.exit(2, f"error: {exc}\n")
 
-    chosen = args.feedback or (None if args.no_feedback else settings.status()["provider"])
-    if chosen:
+    if not args.no_feedback:
         try:
-            generate_feedback(perf, provider=chosen, model=args.model)
+            generate_feedback(perf, model=args.model)
             (out / "feedback.json").write_text(json.dumps(perf.feedback, indent=1), encoding="utf-8")
         except LLMError as exc:
             print(f"feedback: {exc}")
-    (out / "report.html").write_text(build_page(perf, copy_media(perf, out)), encoding="utf-8")
+    if perf.reference:
+        (out / "reference.json").write_text(json.dumps(reference_summary(perf.reference), indent=1), encoding="utf-8")
+    elif args.reference:
+        print(f"reference: {perf.assessment['reference']['reason']}")
     (out / "assessment.json").write_text(json.dumps(perf.assessment["synthesis"], indent=1), encoding="utf-8")
-    print(f"report: {out / 'report.html'}\nassessment events (JSON): {out / 'assessment.json'}")
+    print(f"assessment events (JSON): {out / 'assessment.json'}")
     print(f"pitch backend: {perf.audio_features['pitch_backend']} ({perf.audio_features.get('pitch_runtime') or 'n/a'})")
     print("seconds per stage: " + ", ".join(f"{k} {v:.1f}" for k, v in perf.timings.items()) + "  (pose runs alongside the audio stages)")
     intonation, rhythm = perf.assessment["intonation"], perf.assessment["rhythm"]

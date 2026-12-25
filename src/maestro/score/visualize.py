@@ -11,7 +11,7 @@ from maestro.score.score_representation import NOTE_NAMES
 
 
 def _color(cents):
-    """Green = in tune, orange = a bit off, red = out of tune (thresholds shared with the GUI charts)."""
+    """Green = in tune, orange = a bit off, red = out of tune."""
     c = abs(cents)
     return "#2a9d3f" if c <= CENTS_GOOD else "#f08c00" if c <= CENTS_OK else "#d62828"
 

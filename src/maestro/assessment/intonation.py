@@ -2,7 +2,7 @@
 #
 # Compares aligned pitch (audio/pitch.py -> audio/transcription.py) against score pitch
 # (score/symbolic_features.py), matched by alignment/align_audio_score.py. Result goes to
-# Performance.assessment["intonation"], which feedback/generator.py, gui/ and assessment/synthesize.py read.
+# Performance.assessment["intonation"], which feedback/generator.py, app/ and assessment/synthesize.py read.
 #
 # Returns the common event format of assessment/events.py: one event per note that is out of tune (> CENTS_OK) or
 # wrong, each with its probable causes. Causes use only measurements from the earlier analysis: the player's overall

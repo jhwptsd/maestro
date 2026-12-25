@@ -8,7 +8,7 @@ from pathlib import Path
 
 from maestro.alignment.align_audio_score import align_audio_score
 from maestro.alignment.correspondence import check_correspondence, played_section
-from maestro.assessment.events import Context
+from maestro.assessment.events import Context, unavailable
 from maestro.assessment.expression import assess_expression
 from maestro.assessment.intonation import assess_intonation
 from maestro.assessment.neural import analyze_windows, load_backend, NeuralUnavailable
@@ -21,12 +21,15 @@ from maestro.audio.transcription import transcribe
 from maestro.preprocessing.audio import preprocess_audio
 from maestro.preprocessing.score import preprocess_score
 from maestro.preprocessing.video import preprocess_video
+from maestro.reference.compare import compare_to_reference
+from maestro.reference.process import process_reference
 from maestro.score.symbolic_features import extract_symbolic_features
 from maestro.score.visualize import score_to_svg
 from maestro.utils.Performance import Performance
-from maestro.utils.errors import PoseUnavailableError
+from maestro.utils.errors import InputError, PoseUnavailableError, ToolMissingError
 from maestro.assessment.bowing import assess_bowing
 from maestro.assessment.posture import assess_posture
+from maestro.assessment.reference import assess_reference
 from maestro.vision.motion_features import extract_motion
 from maestro.vision.pose_estimation import estimate_pose
 from maestro.vision.pose_io import save_pose
@@ -99,7 +102,8 @@ def _write_audio(perf, directory):
 
 
 def analyze(video_path, score_path, out_dir=None, denoise=True,
-            pitch_backend=DEFAULT_PITCH_BACKEND, pitch_options=None, pose_file=None, neural=None, visual_audio=True, progress=None):
+            pitch_backend=DEFAULT_PITCH_BACKEND, pitch_options=None, pose_file=None, neural=None, visual_audio=True, progress=None,
+            reference=None, reference_options=None):
     """Analyze a performance against a score and return the filled Performance.
 
     video_path: any video or audio file ffmpeg reads; score_path: MusicXML, .mxl, MIDI, PDF or image.
@@ -120,6 +124,12 @@ def analyze(video_path, score_path, out_dir=None, denoise=True,
     "pose", "visual", "neural", "assess") and with "done" at the end (utils/progress.Tracker turns these into a progress bar).
     neural: None (default) or "clap" to add the pretrained CLAP tone/expression judgement (assessment/neural.py; needs
     transformers + torch and downloads ~600 MB once; if it cannot load, the analysis continues without it).
+    reference: a professional recording (a file path) to compare with (chosen on the app's home screen, or `--reference` on the command line). It is processed after the student's analysis (reference/):
+    clipped to the bars the student played, the soloist isolated, gaps kept where the camera or the sound is lost, and its measurements
+    become a baseline with the soloist's interpretive choices marked; the differences are events of the module "reference" (assessment/reference.py,
+    in the synthesis like the other modules, with interpretive choices as their cause) and the baseline is perf.reference. A reference
+    that cannot be used does not fail the analysis: assessment["reference"] is then an unavailable module that says why. reference_options: keyword arguments of
+    reference.process.process_reference (measures, separate, pose_file).
     assessment["synthesis"] is the single JSON report built from every module (assessment/synthesize.py).
 
     Raises utils.errors.InputError for unusable files, and its subclass MismatchError if the recording
@@ -143,7 +153,7 @@ def analyze(video_path, score_path, out_dir=None, denoise=True,
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pose")
     pose_job = pool.submit(_generate_pose, perf, pose_file, work, visual_audio, cancel)
     try:
-        _analyze_audio_and_assess(perf, work, pose_file, visual_audio, pitch_backend, pitch_options, neural, pose_job, step)
+        _analyze_audio_and_assess(perf, work, pose_file, visual_audio, pitch_backend, pitch_options, neural, pose_job, step, reference, reference_options or {})
     except BaseException:
         cancel.set()
         raise
@@ -155,7 +165,17 @@ def analyze(video_path, score_path, out_dir=None, denoise=True,
     return perf
 
 
-def _analyze_audio_and_assess(perf, work, pose_file, visual_audio, pitch_backend, pitch_options, neural, pose_job, step):
+def _process_reference(perf, reference, work, pitch_backend, pitch_options, step, options):
+    """The reference stage of analyze(): process the professional recording. An unusable reference is reported (as an unavailable
+    "reference" module), not raised."""
+    try:
+        with _timed(perf, "reference"):
+            process_reference(perf, reference, work, pitch_backend=pitch_backend, pitch_options=pitch_options, progress=step, **options)
+    except (InputError, ToolMissingError) as e:                 # (MismatchError is an InputError)
+        perf.assessment["reference"] = unavailable("reference", str(e))
+
+
+def _analyze_audio_and_assess(perf, work, pose_file, visual_audio, pitch_backend, pitch_options, neural, pose_job, step, reference=None, reference_options=None):
     """The stages of analyze() that follow preprocessing (split out so the pose job can be cancelled around them)."""
     y, sr = perf.audio["samples"], perf.audio["sr"]
     perf.score_features = extract_symbolic_features(perf.score)
@@ -199,6 +219,8 @@ def _analyze_audio_and_assess(perf, work, pose_file, visual_audio, pitch_backend
                 perf.assessment["neural"] = analyze_windows(y, sr, backend)
         except NeuralUnavailable as e:
             perf.assessment["neural"] = {"error": str(e)}
+    if reference:                                        # after the student's own analysis (it needs the bars played and the movement), before assess
+        _process_reference(perf, reference, work, pitch_backend, pitch_options, step, reference_options or {})
     step("assess")
     with _timed(perf, "assess"):
         ctx = Context(perf)
@@ -207,6 +229,8 @@ def _analyze_audio_and_assess(perf, work, pose_file, visual_audio, pitch_backend
         a["rhythm"] = assess_rhythm(perf.score_features, notes, perf.alignment, ctx=ctx)
         a["expression"] = assess_expression(perf.score_features, notes, perf.alignment, ctx=ctx)
         a["tone"] = assess_tone(perf.score_features, notes, perf.alignment, ctx=ctx)
+        if perf.reference:                               # the comparison as events in the common format, like every other module
+            a["reference"] = assess_reference(compare_to_reference(perf), ctx)
         a["synthesis"] = synthesize_assessment(a)
 
 
