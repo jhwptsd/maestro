@@ -11,6 +11,7 @@ librosa>=0.10.2
 onnx
 onnxruntime            # Windows with an AMD/Intel/NVIDIA GPU: use onnxruntime-directml instead (never both)
 pytest
+Pillow                # the icon test and src/scripts/make_icon.py
 flet>=1.1         # the app (extra `app`)
 flet-video
 flet-audio-recorder
