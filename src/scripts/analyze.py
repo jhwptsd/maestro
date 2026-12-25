@@ -24,6 +24,7 @@ def main():
         choices=list_pitch_backends(), default=DEFAULT_PITCH_BACKEND,
         help="Pitch/transcription backend (default: crepe)",
     )
+    parser.add_argument("--instrument", choices=("violin", "viola", "cello", "bass"), default="violin", help="what is played (default: violin)")
     parser.add_argument("--crepe-device", default=None, help="CREPE device, e.g. cpu or cuda:0")
     parser.add_argument("--crepe-model", choices=("tiny", "full"), default="full")
     parser.add_argument("--neural", choices=("clap",), default=None,
@@ -56,6 +57,7 @@ def main():
             progress=Tracker(lambda info: print(f"[{info['fraction']:4.0%}] {info['label']}", file=sys.stderr, flush=True),
                              skip=tuple(n for n, wanted in (("neural", args.neural), ("reference", args.reference)) if not wanted)),
             reference=args.reference,
+            instrument=args.instrument,
             reference_options={"pose_file": args.reference_pose, "separate": args.separate},
         )
     except (InputError, ToolMissingError, ImportError, ValueError) as exc:

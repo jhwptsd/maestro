@@ -1,19 +1,34 @@
 # The instrument setting: the table, the pitch limits, reading the right part of a score, octaves, the teacher's words and the whole analysis on each instrument.
+import importlib.util
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
+
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 from helpers import SR, make_video, musicxml, synth, write_wav
+from pose_fixture import minuet_notes, synth_pose
 from minuet import minuet_musicxml, play_minuet
 from test_reference import with_orchestra
 
 import maestro
 from maestro import _pitch_options, analyze, instruments
 from maestro.utils.errors import PoseUnavailableError
+from maestro.assessment import intonation
+from maestro.assessment.events import Context
+from maestro.assessment.posture import assess_posture
 from maestro.feedback import chat, prompts
+from maestro.utils import capabilities
+from maestro.vision import mediapipe_pose
+from maestro.vision.hand_tracking import track_hands
+from maestro.vision.motion_features import extract_motion
+from maestro.vision.pose_estimation import pose_model
+from maestro.vision.pose_io import VIOPOSE_JOINTS, Pose
+from maestro.vision.visual_pitch import distance_from_nut_mm, estimate_visual_pitch, semitones_above_open
 from maestro.preprocessing.score import fit_octave
 from maestro.score.musicxml import parse_musicxml
 
@@ -130,7 +145,8 @@ class WholeAnalysis(unittest.TestCase):
 
 
 class Movement(unittest.TestCase):
-    """The body-movement analysis (VioPose) is for the violin and viola: for the cello and bass it is not run, for the student or the reference, and says why."""
+    """The body-movement analysis: each instrument's own pose model (VioPose for the violin and viola, MediaPipe for the cello and bass), for the student and the
+    reference alike."""
 
     def run_with_video(self, instrument):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(maestro, "estimate_pose", side_effect=PoseUnavailableError("fake")) as student, \
@@ -143,24 +159,129 @@ class Movement(unittest.TestCase):
             make_video(d / "mine.mp4", d / "mine.wav", len(mine) / SR)
             make_video(d / "pro.mp4", d / "pro.wav", len(theirs) / SR)
             perf = analyze(d / "mine.mp4", d / "score.musicxml", d / "out", pitch_backend="yin", instrument=instrument, reference=d / "pro.mp4")
-            return perf, student.call_count, pro.call_count
+            return perf, student, pro
 
-    def test_cello_and_bass_say_the_movement_analysis_is_not_available_and_do_not_run_it(self):
-        for name in ("cello", "bass"):
+    def test_the_instrument_reaches_the_pose_estimate_of_the_student_and_of_the_reference(self):
+        for name in ("viola", "cello", "bass"):
             with self.subTest(name):
                 perf, student, pro = self.run_with_video(name)
-                self.assertEqual((student, pro), (0, 0))
-                status = perf.assessment["visual_status"]
-                self.assertFalse(status["available"])
-                self.assertIn(f"not available for the {instruments.get(name).label.lower()}", status["reason"])
-                self.assertIn("not available", perf.reference["visual_status"]["reason"])
-                self.assertIn("not available", " ".join(prompts.build_digest(perf)["limits"]))              # the teacher is told it was not assessed
-                self.assertIsNotNone(perf.video)                                                            # (the video is still converted: it is played in the app)
+                self.assertEqual((student.call_count, pro.call_count), (1, 1))
+                self.assertEqual(student.call_args.args[-1], name)
+                self.assertEqual(pro.call_args.args[-1], name)
+                self.assertFalse(perf.assessment["visual_status"]["available"])                         # (the fake had no pose to give: the audio analysis goes on)
                 self.assertTrue(perf.assessment["intonation"]["available"] and perf.assessment["rhythm"]["available"])
 
-    def test_viola_still_runs_it(self):
-        perf, student, pro = self.run_with_video("viola")
-        self.assertEqual((student, pro), (1, 1))
+    def test_the_model_follows_the_instrument_unless_told_otherwise(self):
+        self.assertEqual([pose_model(i) for i in (None, "violin", "viola", "cello", "bass")], ["viopose"] * 3 + ["mediapipe"] * 2)
+        with mock.patch.dict("os.environ", {"MAESTRO_POSE": "mediapipe"}):
+            self.assertEqual(pose_model("violin"), "mediapipe")
+
+    def test_what_is_ready_depends_on_the_instruments_model(self):
+        with mock.patch.object(capabilities, "detect", return_value={"viopose": True, "mediapipe": False}):
+            self.assertEqual([capabilities.pose_ready(i) for i in ("violin", "cello")], [True, False])
+
+
+@unittest.skipUnless(importlib.util.find_spec("mediapipe"), "MediaPipe is not installed")
+class MediaPipe(unittest.TestCase):
+    """The MediaPipe pose: landmarks become VioPose's joints in millimetres, a frame with nobody in it is a gap, and every failure says what to do."""
+
+    @staticmethod
+    def landmarks(shift=0.0):
+        """33 world landmarks (metres): the point with index i is at (i / 100 + shift, i / 50, -i / 200)."""
+        return [SimpleNamespace(x=i / 100 + shift, y=i / 50, z=-i / 200) for i in range(33)]
+
+    def run_pose(self, results):
+        landmarker = mock.MagicMock()
+        landmarker.__enter__.return_value.detect_for_video.side_effect = [SimpleNamespace(pose_world_landmarks=[r] if r else []) for r in results]
+        with mock.patch("mediapipe.tasks.python.vision.PoseLandmarker.create_from_options", return_value=landmarker), \
+                mock.patch.object(mediapipe_pose, "model_path", return_value="m.task"), \
+                mock.patch.object(mediapipe_pose, "frames", return_value=iter([np.zeros((4, 4, 3), np.uint8)] * len(results))):
+            return mediapipe_pose.run_mediapipe("v.mp4")
+
+    def test_landmarks_become_the_joints_in_millimetres_with_the_hands_added(self):
+        joints = mediapipe_pose.landmarks_to_joints(self.landmarks())
+        self.assertEqual(joints.shape, (18, 3))
+        np.testing.assert_allclose(joints[VIOPOSE_JOINTS.index("l_shoulder")], [110, 220, -55])          # landmark 11: metres to millimetres
+        np.testing.assert_allclose(joints[VIOPOSE_JOINTS.index("r_wrist")], [160, 320, -80])             # landmark 16
+        pose = self.run_pose([self.landmarks(), self.landmarks(0.1)])
+        self.assertEqual((len(pose), pose.fps), (2, 30))
+        self.assertTrue(pose.has("l_hand", "r_hand", "l_shoulder", "r_wrist"))
+        np.testing.assert_allclose(pose.joint("l_hand")[0], np.mean([[190, 380, -95], [170, 340, -85], [210, 420, -105]], axis=0))     # index 19, pinky 17, thumb 21
+
+    def test_a_frame_without_a_person_is_a_gap_and_a_video_without_one_is_refused(self):
+        pose = self.run_pose([self.landmarks(), [], self.landmarks()])
+        self.assertTrue(np.isnan(pose.xyz[1]).all() and not np.isnan(pose.xyz[[0, 2]]).any())
+        with self.assertRaisesRegex(PoseUnavailableError, "nobody was found"):
+            self.run_pose([[], []])
+
+    def test_without_the_package_or_the_model_it_says_what_to_do(self):
+        with mock.patch.dict("sys.modules", {"mediapipe": None}), self.assertRaisesRegex(PoseUnavailableError, "pip install mediapipe"):
+            mediapipe_pose.run_mediapipe("v.mp4")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict("os.environ", {"MAESTRO_MODELS": tmp}):
+            with mock.patch("urllib.request.urlopen", side_effect=OSError("offline")), self.assertRaisesRegex(PoseUnavailableError, "could not be downloaded"):
+                mediapipe_pose.model_path()
+            fake = mock.MagicMock()
+            fake.__enter__.return_value.read.return_value = b"model"
+            with mock.patch("urllib.request.urlopen", return_value=fake):
+                path = mediapipe_pose.model_path()
+            self.assertEqual(path.read_bytes(), b"model")                                                # downloaded once ...
+            with mock.patch("urllib.request.urlopen", side_effect=AssertionError("downloaded again")):
+                self.assertEqual(mediapipe_pose.model_path(), path)                                      # ... then found
+
+
+class HandGeometry(unittest.TestCase):
+    """What the hand's position says about the pitch depends on the instrument: its string length, its strings and which way the hand travels."""
+
+    @staticmethod
+    def pose_playing(inst, semitones, direction):
+        """A body whose left hand holds each `semitones` above the open string in turn, `direction` = +1 when the hand moves away from the shoulder as the pitch rises."""
+        x = distance_from_nut_mm(np.array(semitones), inst.string_length_mm)
+        d = 350.0 + direction * (x - inst.first_position_mm)
+        hand = np.repeat(np.stack([np.zeros_like(d), np.zeros_like(d), d], axis=1), 15, axis=0)            # each position held for half a second
+        n = len(hand)
+        xyz = np.zeros((n, 4, 3))
+        xyz[:, 0], xyz[:, 1], xyz[:, 2], xyz[:, 3] = [0, 0, 0], [-300, 0, 0], hand, hand + [0, 0, 10]
+        return Pose(30, ["l_shoulder", "r_shoulder", "l_hand", "r_hand"], xyz)
+
+    def test_each_instrument_reads_semitones_from_the_hand_with_its_own_geometry(self):
+        held = [3.0, 5.0, 7.0, 9.0, 12.0, 8.0, 4.0, 10.0]
+        for name, direction in (("violin", -1), ("viola", -1), ("cello", 1), ("bass", 1)):
+            with self.subTest(name):
+                inst = instruments.get(name)
+                pose = self.pose_playing(inst, held, direction)
+                vp = estimate_visual_pitch(pose, track_hands(pose), instrument=name)
+                self.assertEqual(vp["geometric_trusted"], inst.trust_hand_geometry)
+                true = np.repeat(held, 15)
+                steady = np.concatenate([np.arange(k * 15 + 4, k * 15 + 12) for k in range(len(held))])         # away from the smoothing at the changes
+                error = np.abs(vp["semitones_above_open"] - (true - min(held) + float(semitones_above_open(inst.first_position_mm, inst.string_length_mm))))[steady]
+                self.assertLess(np.median(error), 0.4)
+                np.testing.assert_allclose(vp["candidates"][0] - vp["semitones_above_open"][0], inst.open_strings)       # one candidate per open string of ITS strings
+
+    def test_the_wrong_direction_is_wrong(self):
+        inst = instruments.get("cello")
+        pose = self.pose_playing(inst, [3.0, 6.0, 9.0, 12.0, 9.0, 6.0], 1)
+        right = estimate_visual_pitch(pose, track_hands(pose), instrument="cello")["range_semitones"]
+        wrong = estimate_visual_pitch(pose, track_hands(pose), instrument="violin")["range_semitones"]            # (the violin's 325 mm string and direction)
+        self.assertGreater(abs(wrong - right), 2.0)
+
+    def test_an_untrusted_hand_estimate_is_not_held_against_the_audio_until_it_is_calibrated(self):
+        def causes(trusted, method="geometry"):
+            vp = {"available": True, "times": [1.0], "candidates": [[40.0, 50.0]], "geometric_trusted": trusted, "method": method}      # the hand says 40 or 50: ten off
+            ctx = SimpleNamespace(score=[{"midi_pitch": 60}], notes=[{"onset": 1.0}], assessment={"visual_pitch": vp})
+            return [c["cause"] for c in intonation._causes({"score_idx": 0, "perf_idx": 0, "cents": 30}, ctx, None, 0, 0, None)]
+        self.assertIn("hand_position_mismatch", causes(True))
+        self.assertNotIn("hand_position_mismatch", causes(False))
+        self.assertIn("hand_position_mismatch", causes(False, "calibrated"))
+
+    def test_a_tilted_shoulder_line_is_a_shoulder_rest_problem_only_where_there_is_one(self):
+        pose = synth_pose(minuet_notes(), noise_mm=0)
+        pose.xyz[:, pose.joints.index("r_shoulder"), 1] += 250                                           # the line is tilted all the time
+        for name, expected in (("violin", "setup_height"), ("cello", "leaning")):
+            with self.subTest(name):
+                ctx = Context.from_parts([], [], [])
+                ctx.instrument = instruments.get(name)
+                events = assess_posture(extract_motion(pose), pose, ctx)["events"]
+                self.assertIn(expected, {c["cause"] for e in events if e["category"] == "shoulders_uneven" for c in e["causes"]})
 
 
 if __name__ == "__main__":

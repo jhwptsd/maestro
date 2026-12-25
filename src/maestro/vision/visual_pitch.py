@@ -29,10 +29,15 @@
 # vision and audio should be judged against each other. The leave-one-out error in the calibration says how well it fits.
 import numpy as np
 
-OPEN_STRINGS = (55, 62, 69, 76)       # G3 D4 A4 E5 (MIDI)
+from maestro import instruments
+
+OPEN_STRINGS = (55, 62, 69, 76)       # G3 D4 A4 E5 (MIDI): the violin's, the default; the others' are in instruments.py
 STRING_LENGTH_MM = 325.0              # vibrating string length of a full-size violin (nut to bridge)
 FIRST_POSITION_MM = 55.0              # fingertip distance from the nut in first position (fingers 1-4 span ~35-82 mm)
 MIN_FRAMES = 10
+# Other instruments (instruments.py) change the string length (so the first position scales with it), the open strings and which end of the hand's
+# travel is first position: the violin and viola hand is furthest from the shoulder in first position, the cello and bass hand closest (the neck points
+# away from the player, and the hand comes down it as the pitch rises).
 
 
 def semitones_above_open(x_mm, length=STRING_LENGTH_MM):
@@ -69,7 +74,14 @@ def calibrate_visual_pitch(distances_mm, midi_pitches, degree=2):
             "mae_semitones": float(err.mean()), "within_1_semitone": float((err <= 1).mean())}
 
 
-def calibrate_from_audio(pose, hands, notes, min_pairs=6):
+def _geometry(instrument):
+    """(open strings, string length, first position, reach percentile) for an instrument name (default the violin): the percentile of the hand's distance
+    from the shoulder that is taken as first position (95 = furthest reach, 5 = closest) and the sign that turns distance into travel along the neck."""
+    inst = instruments.get(instrument)
+    return inst.open_strings, inst.string_length_mm, inst.first_position_mm, (95 if inst.hand_far_is_first else 5), (1.0 if inst.hand_far_is_first else -1.0)
+
+
+def calibrate_from_audio(pose, hands, notes, instrument=None, min_pairs=6):
     """Fit hand distance -> semitones above the open string from the heard notes ({"onset", "offset", "midi"}).
 
     The audio settles what vision cannot: which string each note is on. For every note the geometric estimate is
@@ -81,7 +93,8 @@ def calibrate_from_audio(pose, hands, notes, min_pairs=6):
     distance = left_hand_distance_mm(pose, hands)
     if distance is None or len(distance) < MIN_FRAMES:
         return None
-    reference = np.percentile(distance, 95)
+    strings, length, first, percentile, sign = _geometry(instrument)
+    reference = np.percentile(distance, percentile)
     times, pairs = np.asarray(pose.times), []
     for n in notes:
         if "offset" not in n:
@@ -91,32 +104,34 @@ def calibrate_from_audio(pose, hands, notes, min_pairs=6):
         if inside.sum() < 2 or np.isnan(distance[inside]).all():
             continue
         d = float(np.nanmedian(distance[inside]))
-        geometric = float(semitones_above_open(FIRST_POSITION_MM + (reference - d)))
-        string = min(OPEN_STRINGS, key=lambda o: abs(o + geometric - n["midi"]))
+        geometric = float(semitones_above_open(first + sign * (reference - d), length))
+        string = min(strings, key=lambda o: abs(o + geometric - n["midi"]))
         pairs.append((d, n["midi"] - string))
     if len(pairs) < min_pairs:
         return None
     return {**calibrate_visual_pitch(*zip(*pairs)), "target": "semitones_above_open"}
 
 
-def estimate_visual_pitch(pose, hands, calibration=None):
+def estimate_visual_pitch(pose, hands, calibration=None, instrument=None):
     """Left-hand position -> pitch per frame, from video alone (see the module comment).
 
     Returns {"available": False, "reason"} or {"available": True, "method", "times", "distance_mm" (shoulder to
     hand), "reference_mm", "semitones_above_open" (T,), "candidates" (T, 4) MIDI per open string, "range_semitones"
     (5th-95th percentile of the hand's travel), "mean_semitones"} and, when `calibration` (from
-    calibrate_visual_pitch) is given, "midi" (T,) absolute pitch from the fitted curve.
+    calibrate_visual_pitch) is given, "midi" (T,) absolute pitch from the fitted curve. `instrument` (name, default violin) sets the strings, their length and
+    the direction of the hand's travel; "geometric_trusted" says whether the uncalibrated estimate is good enough to hold against the audio (instruments.py).
     """
     distance = left_hand_distance_mm(pose, hands)
     if distance is None:
         return {"available": False, "reason": "left hand and left shoulder not tracked"}
     if len(distance) < MIN_FRAMES:
         return {"available": False, "reason": f"only {len(distance)} frames"}
-    reference = float(np.percentile(distance, 95))                 # furthest reach = first position
-    semitones = semitones_above_open(FIRST_POSITION_MM + (reference - distance))
-    out = {"available": True, "method": "geometry", "times": pose.times, "distance_mm": distance,
+    strings, length, first, percentile, sign = _geometry(instrument)
+    reference = float(np.percentile(distance, percentile))         # furthest reach (violin, viola) or closest (cello, bass) = first position
+    semitones = semitones_above_open(first + sign * (reference - distance), length)
+    out = {"available": True, "method": "geometry", "geometric_trusted": instruments.get(instrument).trust_hand_geometry, "times": pose.times, "distance_mm": distance,
            "reference_mm": reference, "semitones_above_open": semitones,
-           "candidates": semitones[:, None] + np.array(OPEN_STRINGS)[None, :],
+           "candidates": semitones[:, None] + np.array(strings)[None, :],
            "range_semitones": float(np.percentile(semitones, 95) - np.percentile(semitones, 5)),
            "mean_semitones": float(semitones.mean())}
     if calibration is not None:
@@ -124,7 +139,7 @@ def estimate_visual_pitch(pose, hands, calibration=None):
         fitted = np.polyval(calibration["coeffs"], distance)
         if calibration.get("target") == "semitones_above_open":          # from calibrate_from_audio: refines the geometry
             out["semitones_above_open"] = fitted
-            out["candidates"] = fitted[:, None] + np.array(OPEN_STRINGS)[None, :]
+            out["candidates"] = fitted[:, None] + np.array(strings)[None, :]
             out["mean_semitones"] = float(fitted.mean())
             out["range_semitones"] = float(np.percentile(fitted, 95) - np.percentile(fitted, 5))
         else:

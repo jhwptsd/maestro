@@ -32,7 +32,7 @@ from maestro.assessment.bowing import assess_bowing
 from maestro.assessment.posture import assess_posture
 from maestro.assessment.reference import assess_reference
 from maestro.vision.motion_features import extract_motion
-from maestro.vision.pose_estimation import estimate_pose
+from maestro.vision.pose_estimation import estimate_pose, pose_model
 from maestro.vision.pose_io import save_pose
 from maestro.vision.visual_pitch import calibrate_from_audio, estimate_visual_pitch
 
@@ -51,9 +51,9 @@ def _generate_pose(perf, pose_file, save_dir, use_audio, cancel=None):
     """The pose of perf's video (see analyze_visual): from `pose_file`, else VioPose, with the audio as a wav if asked.
     Runs in a background thread during analyze(). Raises PoseUnavailableError."""
     start = time.perf_counter()
-    wav = _write_audio(perf, save_dir) if use_audio and perf.audio and not pose_file else None
+    wav = _write_audio(perf, save_dir) if use_audio and perf.audio and not pose_file and pose_model(perf.instrument) == "viopose" else None
     try:
-        return estimate_pose(perf.video, wav, pose_file, cancel)
+        return estimate_pose(perf.video, wav, pose_file, cancel, perf.instrument)
     finally:
         if wav and not save_dir:
             Path(wav).unlink(missing_ok=True)
@@ -82,12 +82,12 @@ def analyze_visual(perf, pose_file=None, save_dir=None, use_audio=True, pose_job
     if save_dir and not pose_file:
         save_pose(perf.pose, Path(save_dir) / "pose.json")
     perf.motion_features = motion = extract_motion(perf.pose)
-    result["visual_status"] = {"available": True, "reason": "", "viopose_audio": perf.pose.audio_used, "pitch_calibrated": False}
+    result["visual_status"] = {"available": True, "reason": "", "viopose_audio": perf.pose.audio_used, "pose_model": pose_model(perf.instrument), "pitch_calibrated": False}
     calibration = None
     if use_audio and perf.audio_features:
-        calibration = calibrate_from_audio(perf.pose, motion["hands"], perf.audio_features["notes"])
+        calibration = calibrate_from_audio(perf.pose, motion["hands"], perf.audio_features["notes"], perf.instrument)
         result["visual_status"]["pitch_calibrated"] = calibration is not None
-    result["visual_pitch"] = estimate_visual_pitch(perf.pose, motion["hands"], calibration)
+    result["visual_pitch"] = estimate_visual_pitch(perf.pose, motion["hands"], calibration, perf.instrument)
     ctx = Context(perf)                                    # notes + alignment let the events name their measure
     result["bowing"] = assess_bowing(motion, ctx)
     result["posture"] = assess_posture(motion, perf.pose, ctx)
@@ -161,8 +161,6 @@ def analyze(video_path, score_path, out_dir=None, denoise=True,
     video_job = pool.submit(convert_video, perf, video_path, info, work, denoise)
 
     def pose_task():
-        if not instruments.get(inst).movement:
-            raise PoseUnavailableError(instruments.get(inst).no_movement)
         video_job.result()
         return _generate_pose(perf, pose_file, work, visual_audio, cancel)
 

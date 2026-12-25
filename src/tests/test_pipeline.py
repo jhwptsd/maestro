@@ -58,7 +58,7 @@ class Concurrency(unittest.TestCase):
     def test_the_pose_runs_in_the_background_and_the_stages_are_timed(self):
         events = []
 
-        def fake_pose(video, audio, pose_file=None, cancel=None):
+        def fake_pose(video, audio, pose_file=None, cancel=None, instrument=None):
             events.append(("pose started", threading.current_thread().name))
             time.sleep(1.0)
             raise PoseUnavailableError("fake: no pose")
@@ -85,7 +85,7 @@ class Concurrency(unittest.TestCase):
     def test_a_failed_analysis_cancels_the_pose(self):
         seen = {}
 
-        def fake_pose(video, audio, pose_file=None, cancel=None):
+        def fake_pose(video, audio, pose_file=None, cancel=None, instrument=None):
             seen["cancelled"] = cancel.wait(20)                                        # blocks like VioPose until told to stop
             raise PoseUnavailableError("VioPose was cancelled")
 

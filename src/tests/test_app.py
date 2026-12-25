@@ -219,7 +219,7 @@ class ViewTests(WithApp):
         self.assertTrue(any(isinstance(c, ft.TextButton) for c in w.walk(home.build(app))))                # and a way to change it
 
     def test_what_is_not_installed_is_said_and_pdf_scores_need_the_reader(self):
-        caps = {"ffmpeg": False, "pitch_crepe": False, "pose": False, "scan_reader": False}
+        caps = {"ffmpeg": False, "pitch_crepe": False, "pose": False, "viopose": False, "mediapipe": False, "scan_reader": False}
         with mock.patch("maestro.utils.capabilities.detect", return_value=caps):
             text = w.texts(home.build(self.app()))
         self.assertTrue(any(t.startswith("Not installed") and "body movement" in t for t in text))
@@ -395,7 +395,8 @@ class AppActions(WithApp):
         chip = next(c for c in w.walk(home.build(app)) if isinstance(c, ft.Container) and "Cello" in w.texts(c) and c.on_click)
         chip.on_click(None)                                                                      # choosing it
         self.assertEqual(self.controller.instrument, "cello")
-        self.assertTrue(any("not available for the cello" in t for t in w.texts(home.build(app))))          # said before it is chosen to matter
+        with mock.patch("maestro.utils.capabilities.detect", return_value={"ffmpeg": True, "pitch_crepe": True, "viopose": False, "mediapipe": False, "pose": False, "scan_reader": False}):
+            self.assertTrue(any("need MediaPipe" in t for t in w.texts(home.build(app))))                   # what the cello's movement analysis needs, said up front
         take, score = files(self.d)
         self.controller.set_video(take)
         self.controller.set_score(score)

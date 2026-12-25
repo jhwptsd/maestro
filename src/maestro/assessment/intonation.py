@@ -69,8 +69,9 @@ def _causes(note, ctx, offset, drift, drift_r2, preceding_leap):
         out.append(cause("high_position",
                          0.4, midi=s["midi_pitch"]))
     gap = _visual_disagreement(ctx, s, ctx.notes[note["perf_idx"]]["onset"])
-    calibrated = (ctx.assessment.get("visual_pitch") or {}).get("method") == "calibrated"
-    if gap is not None and gap >= (HAND_GAP_CALIBRATED if calibrated else HAND_GAP_GEOMETRIC):
+    vp = ctx.assessment.get("visual_pitch") or {}
+    calibrated = vp.get("method") == "calibrated"
+    if gap is not None and (calibrated or vp.get("geometric_trusted", True)) and gap >= (HAND_GAP_CALIBRATED if calibrated else HAND_GAP_GEOMETRIC):
         out.append(cause("hand_position_mismatch", min(0.6, gap / 6), visual_gap_semitones=gap))
     if not out:
         out.append(cause("finger_placement", 0.3))

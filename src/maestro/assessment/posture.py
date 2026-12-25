@@ -52,7 +52,7 @@ def _events(motion, pose, ctx):
         if tilt is not None and abs(np.nanmedian(tilt[m])) > TILT_DEG:
             d = float(np.nanmedian(tilt[m]))
             c = (cause("setup_height", 0.6, tilt_deg=d, share=float(np.mean(flagged)))
-                 if persistent else
+                 if persistent and ctx.instrument.shoulder_rest else
                  cause("leaning",
                        0.5, tilt_deg=d, median_tilt_deg=median_tilt))
             events.append(make_event("posture", "shoulders_uneven", a, b, ramp(abs(d), TILT_DEG, 25) * 0.7 + 0.2, [c], ctx, value=d, expected=0.0, unit="deg"))

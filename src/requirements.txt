@@ -1,5 +1,5 @@
 # What `flet build` packs into the desktop apps (the app is src/main.py and the maestro package beside it): numpy and scipy (the analysis core: YIN pitch,
-# alignment, assessment), ONNX Runtime for CREPE, and Flet with its video and microphone extensions. Not here: torch (a desktop app does without it;
+# alignment, assessment), ONNX Runtime for CREPE, and Flet with its video and microphone extensions, and MediaPipe (body movement of the cello and bass). Not here: torch (a desktop app does without it;
 # src/scripts/export_crepe_onnx.py exports the network at build time), TensorFlow (VioPose), ffmpeg, Audiveris and Ollama (programs the user installs).
 numpy
 scipy
@@ -7,3 +7,4 @@ onnxruntime
 flet>=1.1
 flet-video
 flet-audio-recorder
+mediapipe

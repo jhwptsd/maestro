@@ -15,6 +15,7 @@ Pillow                # the icon test and src/scripts/make_icon.py
 flet>=1.1         # the app (extra `app`)
 flet-video
 flet-audio-recorder
+mediapipe             # body movement of the cello and bass (extra `pose`)
 
 # Optional neural tone/expression judgement:
 # transformers>=4.40

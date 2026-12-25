@@ -26,7 +26,7 @@ class Capabilities(unittest.TestCase):
     def test_nothing_installed_means_yin_and_every_missing_part_says_how_to_get_it(self):
         with mock.patch.object(ffmpeg, "_found", return_value=None), mock.patch.object(capabilities, "_has", return_value=False), \
                 mock.patch("maestro.score.omr._find_audiveris", return_value=None), mock.patch("maestro.vision.viopose_setup.load_config", return_value={"dir": None, "python": None}):
-            self.assertEqual(capabilities.detect(), {"ffmpeg": False, "pitch_crepe": False, "pose": False, "scan_reader": False})
+            self.assertEqual(capabilities.detect(), {"ffmpeg": False, "pitch_crepe": False, "pose": False, "viopose": False, "mediapipe": False, "scan_reader": False})
             self.assertEqual(capabilities.pitch_backend(), "yin")
             self.assertTrue(all(not works and how for _, works, how in capabilities.summary()))
 

@@ -38,7 +38,10 @@ def instrument_picker(app):
                           on_click=lambda e, n=i.name: (app.controller.set_instrument(n), app.home())) for i in instruments.INSTRUMENTS.values()]
     row = ft.Row([ft.Text("Instrument", color=ft.Colors.ON_SURFACE_VARIANT), *chips], spacing=8, wrap=True, run_spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER)
     inst = instruments.get(app.controller.instrument)
-    return row if inst.movement else ft.Column([row, w.muted(f"Maestro listens to the {inst.label.lower()} (pitch, rhythm, tone, expression); {inst.no_movement}.", 12)], spacing=6)
+    if capabilities.pose_ready(inst.name):
+        return row
+    need = "MediaPipe (pip install mediapipe)" if inst.pose_model == "mediapipe" else "VioPose (see the README)"
+    return ft.Column([row, w.muted(f"Bowing and posture need {need}; without it Maestro still listens to the {inst.label.lower()} (pitch, rhythm, tone, expression).", 12)], spacing=6)
 
 
 def build(app):

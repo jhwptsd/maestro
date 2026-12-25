@@ -108,6 +108,16 @@ for cents-level intonation. `python src/scripts/bench_pitch.py` times every inst
 estimated once per performance and shared between note transcription and frame features. The lower-level interface is
 `maestro.audio.pitch.estimate_pitch()`, which returns a `PitchTrack` (`times`, `f0`, `confidence`, `backend`, optional `notes`).
 
+### Instruments
+
+The home screen asks what is played: **violin, viola, cello or double bass** (`instrument=` in `analyze()`, `--instrument` on the command line).
+The choice (`src/maestro/instruments.py`, one table) sets the pitch search range, the part and range read from the score (a part is found by name,
+`<transpose>` is honoured, a score written octaves away from the instrument is moved into its range), the vibrato and timing tolerances (the bass is
+not assessed on vibrato; slower-speaking instruments get looser timing and attack limits), and how the teacher speaks. Movement uses VioPose for the
+violin and viola (it is trained on violin playing) and **MediaPipe** for the cello and bass (`pip install mediapipe`, extra `pose`; `vision/mediapipe_pose.py`; it
+downloads its 9 MB model once; `MAESTRO_POSE=viopose|mediapipe` overrides the choice). The visual pitch uses each instrument's string length and strings, and for the
+cello and bass is only held against the audio once calibrated on it.
+
 ### Movement analysis (VioPose)
 
 Bow movement, arm angles, posture and the pitch implied by the left hand's position come from a 3D pose that
