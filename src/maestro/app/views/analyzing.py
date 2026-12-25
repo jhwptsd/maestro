@@ -14,7 +14,7 @@ class Analyzing:
     is not known, so it eases from where the stage starts towards where it ends and never passes it or goes back)."""
 
     def __init__(self):
-        self.shown, self.info, self.since = 0.0, None, time.monotonic()
+        self.shown, self.info, self.since, self.began = 0.0, None, time.monotonic(), time.monotonic()
         self.ring = ft.ProgressRing(value=0, stroke_width=6, width=150, height=150, color=theme.ACCENT, bgcolor=ft.Colors.with_opacity(0.14, theme.ACCENT),
                                     stroke_cap=ft.StrokeCap.ROUND)
         self.percent = ft.Text("0%", size=32, weight=ft.FontWeight.W_500)
@@ -33,7 +33,8 @@ class Analyzing:
     def tick(self):
         if self.info:
             k = 1 - math.exp(-(time.monotonic() - self.since) / EASE_SECONDS)
-            self._show(self.info["fraction"] + (self.info["ceiling"] - self.info["fraction"]) * k, self.info["label"])
+            minutes, seconds = divmod(int(time.monotonic() - self.began), 60)            # a running clock shows that a long stage (the body movement takes minutes) is alive
+            self._show(self.info["fraction"] + (self.info["ceiling"] - self.info["fraction"]) * k, f"{self.info['label']} ({minutes}:{seconds:02d})")
 
     def _show(self, fraction, label):
         self.shown = max(self.shown, min(fraction, 1.0))

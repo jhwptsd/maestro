@@ -247,7 +247,7 @@ class ViewTests(WithApp):
         screen.since -= 30
         screen.tick()
         self.assertTrue(0.45 < screen.shown <= 0.5)                                              # creeps towards the end of the stage, not past it
-        self.assertEqual((screen.percent.value, screen.label.value), (f"{round(screen.shown * 100)}%", "Finding the pitch"))
+        self.assertEqual((screen.percent.value, screen.label.value), (f"{round(screen.shown * 100)}%", "Finding the pitch (0:00)"))                    # with the running clock
 
     def test_settings_show_the_model_the_downloads_and_the_device(self):
         state = self.controller.model_state()

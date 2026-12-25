@@ -140,7 +140,10 @@ class App:
         async def ticker():
             while running:
                 view.tick()
-                self.page.update()
+                try:
+                    self.page.update()
+                except RuntimeError:                                  # the window was closed or reconnected: nothing left to draw on
+                    return
                 await asyncio.sleep(0.25)
         self.page.run_task(ticker)
         try:
@@ -189,7 +192,10 @@ class App:
             while piece.analyzing:
                 view.tick()
                 if self.active == piece.id:                           # (only what is on screen needs drawing)
-                    self.page.update()
+                    try:
+                        self.page.update()
+                    except RuntimeError:                              # the window was closed or reconnected: nothing left to draw on
+                        return
                 await asyncio.sleep(0.25)
         self.page.run_task(ticker)
         try:
